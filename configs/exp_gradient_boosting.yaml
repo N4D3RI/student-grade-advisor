@@ -1,0 +1,27 @@
+run_name: gradient_boosting_shallow
+
+data:
+  path: data/raw/students.csv
+  features: null
+
+model:
+  type: gradient_boosting
+  n_estimators: 300
+  learning_rate: 0.05
+  max_depth: 3
+  random_state: 18
+
+training:
+  test_size: 0.2
+  random_state: 18
+  numeric_impute: median
+  scale_numeric: true
+  model_dir: models
+
+mlflow:
+  tracking_uri: sqlite:///mlflow.db
+  experiment_name: student-grade-risk
+
+thresholds:
+  mae: 2.10
+  r2: 0.20

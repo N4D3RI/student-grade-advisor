@@ -1,0 +1,32 @@
+# Data: tracked by DVC, never by Git. The .dvc pointer files are committed.
+data/raw/*.csv
+data/processed/
+
+# Model artifacts
+models/
+*.pkl
+*.joblib
+*.skops
+
+# MLflow local backend
+mlflow.db
+mlartifacts/
+mlruns/
+
+# Secrets. The Nebius API key lives here and must never reach the repository.
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+.ipynb_checkpoints/

@@ -1,0 +1,6 @@
+run_id,run_name,model_type,n_features,data_version,threshold_check,mae,rmse,r2,pass_accuracy,baseline_mae
+6f45bd3708524b37b68513ac27d2d39a,baseline_random_forest,random_forest,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.8527,2.4824,0.3607,0.8692,2.3414
+530eb835e73a46dbaa36336f5cf11513,ridge_regression,ridge,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.8695,2.6015,0.2978,0.8615,2.3414
+8dd6a482ee614690bc2e581e8f7c03ee,gradient_boosting_shallow,gradient_boosting,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.9619,2.5632,0.3184,0.8231,2.3414
+8b744a7cf8944c64947c30162e07ff0b,counselor_lite_subset,random_forest,14,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.0241,2.6139,0.2911,0.8308,2.3414
+05da0bdd8b97441b9ade4064fe82445d,neural_network_small,neural_network,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.0561,2.7328,0.2251,0.8231,2.3414

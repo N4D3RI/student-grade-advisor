@@ -1,0 +1,11 @@
+{
+  "run_id": "6f45bd3708524b37b68513ac27d2d39a",
+  "run_name": "baseline_random_forest",
+  "model_type": "random_forest",
+  "ranking_metric": "mae",
+  "ranking_metric_value": 1.8527,
+  "baseline_mae": 2.3414,
+  "threshold_check": "pass",
+  "data_version": "dvc:ba89713bca6770b05718e8e60cb97436",
+  "model_uri": "runs:/6f45bd3708524b37b68513ac27d2d39a/model"
+}

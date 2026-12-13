@@ -1,0 +1,97 @@
+{
+  "config": "configs/config.yaml",
+  "splits": 10,
+  "per_split": [
+    {
+      "seed": 0,
+      "mae": 1.7277,
+      "baseline_mae": 2.0589,
+      "r2": 0.2064,
+      "pass_accuracy": 0.8231,
+      "baseline_pass_accuracy": 0.8846
+    },
+    {
+      "seed": 1,
+      "mae": 2.2545,
+      "baseline_mae": 2.763,
+      "r2": 0.2404,
+      "pass_accuracy": 0.8538,
+      "baseline_pass_accuracy": 0.8154
+    },
+    {
+      "seed": 2,
+      "mae": 1.9719,
+      "baseline_mae": 2.4189,
+      "r2": 0.2989,
+      "pass_accuracy": 0.9,
+      "baseline_pass_accuracy": 0.8462
+    },
+    {
+      "seed": 3,
+      "mae": 1.8912,
+      "baseline_mae": 2.2854,
+      "r2": 0.2703,
+      "pass_accuracy": 0.8615,
+      "baseline_pass_accuracy": 0.8769
+    },
+    {
+      "seed": 4,
+      "mae": 2.0082,
+      "baseline_mae": 2.476,
+      "r2": 0.2697,
+      "pass_accuracy": 0.8308,
+      "baseline_pass_accuracy": 0.8769
+    },
+    {
+      "seed": 5,
+      "mae": 2.179,
+      "baseline_mae": 2.5451,
+      "r2": 0.2295,
+      "pass_accuracy": 0.8308,
+      "baseline_pass_accuracy": 0.8231
+    },
+    {
+      "seed": 6,
+      "mae": 2.0148,
+      "baseline_mae": 2.4625,
+      "r2": 0.2163,
+      "pass_accuracy": 0.8385,
+      "baseline_pass_accuracy": 0.8692
+    },
+    {
+      "seed": 7,
+      "mae": 2.012,
+      "baseline_mae": 2.3207,
+      "r2": 0.2237,
+      "pass_accuracy": 0.8308,
+      "baseline_pass_accuracy": 0.8538
+    },
+    {
+      "seed": 8,
+      "mae": 1.8722,
+      "baseline_mae": 2.293,
+      "r2": 0.334,
+      "pass_accuracy": 0.8769,
+      "baseline_pass_accuracy": 0.8692
+    },
+    {
+      "seed": 9,
+      "mae": 1.738,
+      "baseline_mae": 2.2761,
+      "r2": 0.4185,
+      "pass_accuracy": 0.8538,
+      "baseline_pass_accuracy": 0.8923
+    }
+  ],
+  "mae_mean": 1.9669,
+  "mae_min": 1.7277,
+  "mae_max": 2.2545,
+  "baseline_mae_mean": 2.39,
+  "r2_mean": 0.2708,
+  "r2_min": 0.2064,
+  "r2_max": 0.4185,
+  "pass_accuracy_mean": 0.85,
+  "baseline_pass_accuracy_mean": 0.8608,
+  "mae_wins": 10,
+  "pass_accuracy_wins": 4
+}

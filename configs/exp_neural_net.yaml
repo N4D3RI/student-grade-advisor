@@ -1,0 +1,28 @@
+run_name: neural_network_small
+
+data:
+  path: data/raw/students.csv
+  features: null
+
+model:
+  type: neural_network
+  hidden_layer_sizes: [64, 32]
+  alpha: 0.01
+  max_iter: 2000
+  early_stopping: true
+  random_state: 18
+
+training:
+  test_size: 0.2
+  random_state: 18
+  numeric_impute: median
+  scale_numeric: true
+  model_dir: models
+
+mlflow:
+  tracking_uri: sqlite:///mlflow.db
+  experiment_name: student-grade-risk
+
+thresholds:
+  mae: 2.10
+  r2: 0.20
