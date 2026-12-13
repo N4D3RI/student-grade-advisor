@@ -113,6 +113,15 @@ The image pulls the dataset from the committed DVC remote and trains the model
 at build time, so the container starts ready to answer rather than training on
 first request.
 
+**Verified, and not verified.** No Docker daemon was available while this was
+built, so the image itself has not been built end to end. What *was* verified is
+the step most likely to break it: the pinned requirements were resolved and
+installed into a clean Python 3.13 virtual environment from the CPU wheel index,
+the full test suite was re-run there (45 passed), and training reproduced MAE
+1.8527 exactly. The dependency conflict that would otherwise have broken the
+build was found this way and fixed by pinning `pandas==2.3.3`. Saying the image
+is proven to build would be a claim I have not earned.
+
 ### Talking to it
 
 Describe a student in whatever detail you have. Everything you do not state is
