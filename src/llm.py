@@ -13,6 +13,7 @@ it generate one, so it is never asked to.
 from __future__ import annotations
 
 import json
+import os
 import re
 from functools import lru_cache
 
@@ -21,7 +22,9 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from src.schema import ParseResult, schema_prompt_block, validate
 
-DEFAULT_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+# Overridable from the environment, so swapping the model is a config change
+# rather than a code change. See .env.example.
+DEFAULT_MODEL = os.environ.get("LLM_MODEL_NAME", "Qwen/Qwen2.5-1.5B-Instruct")
 
 # Drivers smaller than this are not worth putting in front of the language
 # model. In grade points on a 0 to 20 scale, a tenth of a point is noise.
