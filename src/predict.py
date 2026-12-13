@@ -1,0 +1,168 @@
+"""Load the trained model and turn parsed features into a grounded prediction.
+
+The explanation problem is the interesting part. An LLM asked "why did the
+model predict this" will produce a fluent answer whether or not it has any idea,
+and on a small model that answer is close to fiction. So the drivers are
+computed from the model itself and handed to the LLM as facts to phrase.
+
+The method is a leave one feature at typical counterfactual. For each feature
+the user actually stated, substitute the value a typical student has, predict
+again, and measure the shift. That shift is this model's real sensitivity to
+that value for this student, not a global importance score and not a guess.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import mlflow
+import pandas as pd
+
+from src.config import load_config
+from src.data import load_dataset
+from src.preprocess import PASS_MARK, TARGET, split_features_target
+from src.schema import (
+    FEATURE_NAMES,
+    FEATURES_BY_NAME,
+    ParseResult,
+    describe_value,
+)
+
+BEST_RUN_PATH = Path("reports/best_run.json")
+SENSITIVITY_PATH = Path("reports/split_sensitivity.json")
+GRADE_MIN, GRADE_MAX = 0.0, 20.0
+
+
+def typical_row(df: pd.DataFrame) -> pd.Series:
+    """The value a typical student has for every feature.
+
+    Median for numerics, mode for categoricals. This is what fills the gaps
+    when a user states six things out of thirty, and it is also the reference
+    point the driver counterfactuals substitute in.
+    """
+    X, _ = split_features_target(df)
+    values = {}
+    for column in X.columns:
+        series = X[column].dropna()
+        if pd.api.types.is_numeric_dtype(series):
+            values[column] = float(series.median())
+        else:
+            values[column] = series.mode().iloc[0]
+    return pd.Series(values)
+
+
+class GradePredictor:
+    """Wraps the trained pipeline, the typical row, and the driver logic."""
+
+    def __init__(self, config_path: str = "configs/config.yaml"):
+        config = load_config(config_path)
+        self.df = load_dataset(config.data["path"])
+        self.typical = typical_row(self.df)
+
+        if not BEST_RUN_PATH.exists():
+            raise FileNotFoundError(
+                f"{BEST_RUN_PATH} not found. Run training and then "
+                "'python -m src.compare_experiments' first."
+            )
+        self.best_run = json.loads(BEST_RUN_PATH.read_text())
+
+        mlflow.set_tracking_uri(config.mlflow["tracking_uri"])
+        self.model = mlflow.sklearn.load_model(self.best_run["model_uri"])
+
+        self.cohort_mean = float(self.df[TARGET].mean())
+        self.uncertainty = 2.0
+        if SENSITIVITY_PATH.exists():
+            self.uncertainty = json.loads(SENSITIVITY_PATH.read_text())["mae_mean"]
+
+    def build_row(self, features: dict) -> pd.DataFrame:
+        """One row: stated values where given, typical values everywhere else."""
+        row = self.typical.copy()
+        for name, value in features.items():
+            if name in row.index:
+                row[name] = value
+        return pd.DataFrame([row])[list(self.typical.index)]
+
+    def raw_predict(self, features: dict) -> float:
+        prediction = float(self.model.predict(self.build_row(features))[0])
+        # The model is a regressor and nothing stops it leaving the grade
+        # scale. Clipping here means the application cannot hand a user a
+        # grade of 21 or a negative one.
+        return min(max(prediction, GRADE_MIN), GRADE_MAX)
+
+    def drivers(self, features: dict, top_n: int = 4) -> list[dict]:
+        """Rank the stated features by how much each moved this prediction."""
+        if not features:
+            return []
+
+        base = self.raw_predict(features)
+        scored = []
+
+        for name, value in features.items():
+            if name not in self.typical.index:
+                continue
+            counterfactual = dict(features)
+            counterfactual[name] = self.typical[name]
+            shift = base - self.raw_predict(counterfactual)
+
+            typical_value = self.typical[name]
+            if isinstance(typical_value, float):
+                typical_value = round(typical_value, 1)
+
+            # Spell the comparison out here rather than leaving the language
+            # model to work it out from two numbers. A small model reads
+            # "2 versus 0" and writes "fewer failures" often enough that the
+            # comparison has to be a stated fact, not an inference.
+            if isinstance(value, (int, float)) and isinstance(
+                typical_value, (int, float)
+            ):
+                if value > typical_value:
+                    comparison = "higher than typical"
+                elif value < typical_value:
+                    comparison = "lower than typical"
+                else:
+                    comparison = "the same as typical"
+            else:
+                comparison = (
+                    "the same as typical" if str(value) == str(typical_value)
+                    else "different from typical"
+                )
+
+            scored.append(
+                {
+                    "feature": name,
+                    "value": value,
+                    "typical": typical_value,
+                    "description": FEATURES_BY_NAME[name].description,
+                    "value_label": describe_value(name, value),
+                    "typical_label": describe_value(name, typical_value),
+                    "comparison": comparison,
+                    "shift": round(shift, 3),
+                    "direction": (
+                        "raises the estimate" if shift > 0.05
+                        else "lowers the estimate" if shift < -0.05
+                        else "little effect"
+                    ),
+                }
+            )
+
+        scored.sort(key=lambda item: abs(item["shift"]), reverse=True)
+        return scored[:top_n]
+
+    def predict(self, parse: ParseResult) -> dict:
+        """Everything the interface and the explanation prompt need."""
+        prediction = self.raw_predict(parse.features)
+        return {
+            "prediction": round(prediction, 2),
+            "uncertainty": round(self.uncertainty, 2),
+            "low": round(max(GRADE_MIN, prediction - self.uncertainty), 1),
+            "high": round(min(GRADE_MAX, prediction + self.uncertainty), 1),
+            "pass_mark": PASS_MARK,
+            "cohort_mean": round(self.cohort_mean, 2),
+            "drivers": self.drivers(parse.features),
+            "stated": parse.provided,
+            "imputed": parse.missing,
+            "rejected": parse.rejected,
+            "n_stated": len(parse.provided),
+            "n_features": len(FEATURE_NAMES),
+            "model_name": self.best_run["run_name"],
+        }
