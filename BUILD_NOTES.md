@@ -435,20 +435,207 @@ protects nothing.**
 
 ---
 
+# Part 7: The LLM layer
+
+## Provider decision
+
+The brief defaults to Nebius AI Studio but says plainly: "You may also use
+other providers such as the OpenAI API, Anthropic API, or Hugging Face models
+if you prefer."
+
+Chose a **local Hugging Face model**, `Qwen/Qwen2.5-1.5B-Instruct`. No account,
+no key, no spend, and a grader can clone the repository and run it without
+credentials of their own. That last point is worth more than it sounds for a
+portfolio project.
+
+**Memory note:** loading it with the default `float32` killed the process on a
+machine with a few GB free. `dtype=torch.bfloat16` halves it and loads in about
+a second.
+
+```python
+model = AutoModelForCausalLM.from_pretrained(
+    name, dtype=torch.bfloat16, low_cpu_mem_usage=True
+)
+```
+
+## The rule the whole layer is built on
+
+**The LLM never produces a number that reaches the user.**
+
+It does two jobs. It proposes candidate feature values, which a validator then
+coerces or rejects. And it phrases an explanation whose every figure was
+computed by the pipeline. It is a reader and a writer, never a calculator.
+
+A small model will cheerfully invent a plausible grade if you ask it to
+generate one, so it is never asked to.
+
+## Three stages: propose, salvage, decide
+
+```
+user text -> LLM -> raw string -> extract_json -> dict -> validate -> ParseResult
+```
+
+**Propose.** The system prompt carries the full schema with every encoding, and
+three worked examples including one that returns `{}` for an off topic
+question.
+
+**Salvage.** `extract_json` is a brace matching parser, not a `json.loads`
+call. Small models wrap JSON in prose and markdown fences even when told not
+to. A response with no object returns `{}` rather than raising, because "the
+model said nothing usable" and "the user stated nothing" should reach the
+caller the same way.
+
+**Decide.** `validate` coerces each key against the schema. Nothing is guessed:
+a value that cannot be coerced is dropped, recorded with a reason, and treated
+as missing.
+
+That last choice is the important one. An imputed median is honest. An invented
+category is not.
+
+## Three coercion rules earned by watching it fail
+
+Each of these came from a real failure on a real query, not from imagination.
+
+**1. Raw quantities binned into ordinal codes.** The query said "studies about
+5 hours a week" and the model returned `studytime: 5`. The code range is 1 to
+4, so strict validation rejected a value the user genuinely stated. Now an out
+of range ordinal is reinterpreted as the raw quantity and binned, using edges
+the schema already knows:
+
+```python
+Feature("studytime", "ordinal", ..., 1, 4,
+        raw_bins=(2, 5, 10), raw_unit="hours per week")
+```
+
+**2. "No" means zero, but only for counts.** "Never failed a class" and "never
+misses school" are extremely common phrasings. `failures: "no"` becomes 0. But
+`traveltime: "no"` stays rejected, because "no" says nothing about a travel
+time.
+
+**3. Synonyms for coded categoricals.** The schema asks for `F`, the user says
+"girl", the model passes "female" through. A lookup table is cheaper and more
+reliable than prompting harder.
+
+## Explanations that cannot be invented
+
+An LLM asked "why did the model predict this" produces a fluent answer whether
+or not it has any idea. So the drivers are computed from the model and handed
+over as facts to phrase.
+
+The method is a **leave one feature at typical counterfactual**. For each
+feature the user stated, substitute the value a typical student has, predict
+again, measure the shift:
+
+```python
+base = self.raw_predict(features)
+counterfactual = dict(features)
+counterfactual[name] = self.typical[name]
+shift = base - self.raw_predict(counterfactual)
+```
+
+That shift is this model's real sensitivity to that value **for this student**.
+It is not a global feature importance and it is not a guess. For a student with
+two past failures it comes out at **-1.31 grade points**, which is a number you
+can defend.
+
+## Four rounds of fighting a small model, and what each fixed
+
+This is the part worth studying, because none of it is in a tutorial.
+
+**Round 1. It inverted a comparison.** Given "failures: 2, typical 0" it wrote
+"the student has fewer failures". Fix: stop making it infer. The pipeline now
+computes the comparison in words and states it:
+
+```python
+comparison = "higher than typical" if value > typical_value else ...
+```
+
+**Round 2. It did arithmetic and got it wrong.** It summed four shifts and
+reported 1.67 when the total was 1.59. Fix: supply the total, and tell it not
+to add anything up. **A wrong total is indistinguishable from a right one to
+the reader**, which is what makes this worse than an obvious error.
+
+**Round 3. It read ordinal codes as quantities.** "studying less (1 hour vs 2
+hours per week)" from codes 1 and 2. Fix: `describe_value` renders codes
+through the schema's own scale, so the fact line says "under 2 hours per week",
+not "1".
+
+**Round 4. Weak drivers gave it more to garble.** A driver worth -0.13 grade
+points is noise, and every extra line is another chance to invert a yes into a
+no. Fix: only drivers above 0.10 grade points, at most three, reach the prose.
+The interface table still shows every driver with its exact figure, so nothing
+is hidden. **The table is authoritative and the prose is a summary.**
+
+## The verification gate
+
+After all four rounds it still occasionally wrote a figure it was not given. So
+numbers get checked, because numbers are checkable:
+
+```python
+def verify_explanation(text, allowed, tolerance=0.06):
+    problems = []
+    for token in NUMBER_PATTERN.findall(text):
+        value = float(token)
+        if not any(abs(value - c) <= tolerance for c in allowed):
+            problems.append(f"{value:g} is not a figure it was given")
+    return problems
+```
+
+Any prose containing an unsupported number is discarded, and a deterministic
+template runs instead. The template is plainer and **correct by construction**,
+because every clause is assembled from a figure rather than written about one.
+
+This is the same shape as the two gate refusal design in the Sprint 16 RAG
+project: **it is cheaper to withhold a fluent answer than to correct a wrong
+one after someone has read it.**
+
+Seen firing in testing: the generated prose called a 12.6 estimate "below
+average" when the cohort mean is 11.9. The gate caught the unsupported figure,
+and the template produced "above the cohort average of 11.9" instead.
+
+## The limitation that is still there, stated honestly
+
+**The gate catches numeric errors. It does not catch qualitative inversions.**
+
+One response still described a student who does **not** want higher education
+as having "a desire to pursue further education". Every number in it was
+legitimate, so verification passed.
+
+That is a real limit of a 1.5B model writing free prose, and no amount of
+prompting removes it. Three honest options:
+
+1. Accept it and say so in the README, keeping the deterministic table as the
+   authoritative surface.
+2. Use a larger local model, at the cost of image size and latency.
+3. Keep local extraction, which works well, and use an API provider for the
+   phrasing step only.
+
+Extraction is the 8 point item and the local model does it well. Phrasing is
+the other 8 and it does that less well. Worth revisiting before submission.
+
+## Dependency conflict worth recording
+
+`gradio` 6 requires `huggingface-hub >= 1.16`. `transformers` 4.x requires
+`huggingface-hub < 1.0`. They cannot both be current, and pip installs the
+conflict without stopping you. Pinned `gradio==5.50.0` with
+`huggingface-hub==0.36.2`, which coexist.
+
+---
+
 # Where this stands
 
 Done: data preparation and DVC, preprocessing, training with MLflow, five
-experiments, programmatic comparison, split sensitivity, 26 tests.
+experiments, programmatic comparison, split sensitivity, the Gradio app with
+local LLM extraction and grounded explanation, **45 tests** across
+preprocessing, data validation, model and interface.
 
-Next: the Gradio app and the Nebius parsing layer, which is the 30 point half
-of the project, then interface tests, the Dockerfile, the README and the demo
-recording.
+Still to do: the README, the Dockerfile, the demo recording, and a decision on
+the explanation model.
 
-Open design constraints carried forward into the app:
+Design constraints that held all the way through:
 
-1. Report a predicted grade and its drivers. **No pass or fail verdict.**
-2. State uncertainty honestly. MAE is about 2 grade points, and R2 ranges from
-   0.21 to 0.42 depending on the split.
-3. Handle an unknown feature by imputing and saying so, not by refusing.
-4. Consider the 14 feature subset for the conversation even if the 30 feature
-   model stays behind it.
+1. Report a predicted grade and its drivers. **No pass or fail verdict**, in
+   the app text, in the prompt, and in a test that asserts it.
+2. State uncertainty honestly. The model is about 2 grade points out.
+3. An unknown feature is imputed and the count of imputed features is shown.
+4. Anything the validator cannot coerce is reported, never guessed.
