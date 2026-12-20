@@ -68,7 +68,11 @@ Rules you must follow:
 - Do not add numbers together yourself. If you need a total, use the combined
   effect figure given to you.
 - Never state that the student will pass or fail. The model is not reliable for
-  that call. Describe the predicted grade and its uncertainty instead.
+  that call. Describe the predicted grade and its interval instead.
+- The interval you are given is a 90 percent prediction interval. Describe it
+  as that, with its two endpoints.
+- The mean absolute error is an AVERAGE ERROR, not a range and not an
+  interval. Never write "plus or minus" next to it.
 - Be direct and brief, three or four sentences.
 - Mention that the estimate is based on background and behaviour only, not on
   any coursework the student has done.
@@ -166,6 +170,17 @@ def parse_features(user_text: str, model_name: str = DEFAULT_MODEL) -> ParseResu
     return result
 
 
+CLARIFY_SYSTEM = """You are a school counselling assistant. The user has not
+given you enough information about a student to estimate a grade, and your job
+is to ask for what is missing.
+
+Rules you must follow:
+- Ask only for the specific items listed in the facts you are given. Do not
+  invent other questions.
+- Never give an estimate, a number, or a guess. You do not have one.
+- Two or three sentences, warm and direct, no bullet points and no headings."""
+
+
 NUMBER_PATTERN = re.compile(r"-?\d+(?:\.\d+)?")
 
 
@@ -192,6 +207,7 @@ def verify_explanation(text: str, allowed: list[float], tolerance: float = 0.06)
 def template_explanation(
     prediction: float, uncertainty: float, cohort_mean: float,
     material: list[dict], n_stated: int, n_features: int,
+    interval: tuple[float, float, float] | None = None,
 ) -> str:
     """The deterministic fallback, used when the model's prose fails checking.
 
@@ -206,8 +222,14 @@ def template_explanation(
     sentences = [
         f"The model estimates a final grade of {prediction:.1f} out of 20, "
         f"{standing} the cohort average of {cohort_mean:.1f}.",
-        f"It is on average {uncertainty:.1f} grade points out, so treat this "
-        f"as a range rather than a figure.",
+        (
+            f"The {interval[2]:.0%} prediction interval runs from "
+            f"{interval[0]:.1f} to {interval[1]:.1f}, so treat this as a range "
+            f"rather than a figure."
+            if interval is not None else
+            f"The model's mean absolute error is {uncertainty:.1f} grade "
+            f"points, which is an average error rather than a range."
+        ),
     ]
     if material:
         parts = [
@@ -224,12 +246,50 @@ def template_explanation(
     return " ".join(sentences)
 
 
+def ask_clarifying(
+    stated_descriptions: list[str],
+    wanted_descriptions: list[str],
+    reason: str,
+    fallback: str,
+    model_name: str = DEFAULT_MODEL,
+) -> str:
+    """Phrase a request for the missing information.
+
+    Same discipline as the explanation path: the pipeline decides *what* to ask
+    for, measured by permutation importance, and the language model only
+    phrases it. If the model produces any number at all it is discarded, since
+    there is no figure it could legitimately be quoting here.
+    """
+    have = "; ".join(stated_descriptions) if stated_descriptions else "nothing usable"
+    want = "; ".join(wanted_descriptions)
+
+    facts = (
+        f"What the user has told you so far: {have}\n"
+        f"Why that is not enough: {reason}\n"
+        f"Ask the user for these, in this order: {want}"
+    )
+
+    written = generate(
+        [
+            {"role": "system", "content": CLARIFY_SYSTEM},
+            {"role": "user", "content": facts},
+        ],
+        model_name,
+        max_new_tokens=200,
+    )
+
+    if not written.strip() or verify_explanation(written, []):
+        return fallback
+    return written
+
+
 def explain_prediction(
     prediction: float,
     parse: ParseResult,
     drivers: list[dict],
     uncertainty: float,
     cohort_mean: float,
+    interval: tuple[float, float, float] | None = None,
     model_name: str = DEFAULT_MODEL,
 ) -> str:
     """Phrase a prediction the pipeline already computed.
@@ -257,13 +317,25 @@ def explain_prediction(
     # indistinguishable from a right one to the reader.
     combined = sum(d["shift"] for d in drivers)
 
+    if interval is not None:
+        low, high, coverage = interval
+        interval_line = (
+            f"{coverage:.0%} prediction interval: {low:.1f} to {high:.1f} "
+            f"out of 20, calibrated by split conformal prediction\n"
+        )
+    else:
+        low = high = coverage = None
+        interval_line = ""
+
     facts = (
         f"Predicted final grade: {prediction:.1f} out of 20\n"
+        f"{interval_line}"
         f"Average final grade across all students in the data: "
         f"{cohort_mean:.1f} out of 20\n"
         f"Combined effect of the stated features: "
         f"{combined:+.2f} grade points against a typical student\n"
-        f"Typical error of this model: plus or minus {uncertainty:.1f} grade points\n"
+        f"Mean absolute error of this model: {uncertainty:.1f} grade points. "
+        f"This is an average error, not a range.\n"
         f"Features the user stated: {len(parse.provided)} of 30\n"
         f"Features filled with a typical value: {len(parse.missing)}\n"
         f"Notable differences from a typical student:\n{driver_lines}"
@@ -281,8 +353,9 @@ def explain_prediction(
     allowed = [
         prediction, cohort_mean, uncertainty, combined, 20.0, 0.0,
         float(len(parse.provided)), float(len(parse.missing)), 30.0,
-        prediction - uncertainty, prediction + uncertainty,
     ]
+    if interval is not None:
+        allowed += [low, high, coverage, coverage * 100]
     for driver in material:
         allowed += [driver["shift"], abs(driver["shift"])]
         for item in (driver["value"], driver["typical"]):
@@ -294,6 +367,6 @@ def explain_prediction(
     if verify_explanation(written, allowed):
         return template_explanation(
             prediction, uncertainty, cohort_mean, material,
-            len(parse.provided), 30,
+            len(parse.provided), 30, interval,
         )
     return written

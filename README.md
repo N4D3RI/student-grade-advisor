@@ -66,12 +66,28 @@ cd student-grade-advisor
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-dvc pull        # fetches data/raw/students.csv from the in repo DVC remote
+python scripts/prepare_dataset.py   # builds data/raw/students.csv
 ```
 
-`dvc pull` works straight after cloning. The DVC remote is a local path,
-`dvc-remote/`, committed with the code, so there is no bucket or credential to
-configure.
+**On the data.** The DVC remote is a local path **outside** this repository, so
+nothing about it is in Git. A fresh clone therefore has the `.dvc` pointer file
+but not the bytes, and `dvc pull` will not find them.
+
+Rebuild the dataset instead:
+
+```bash
+python scripts/prepare_dataset.py
+```
+
+It downloads from the UCI archive, applies the two documented changes, and
+prints whether the result matches the md5 recorded in
+`data/raw/students.csv.dvc`. The injection is seeded, so it does, byte for
+byte. To use `dvc pull` yourself, point the remote at storage you control:
+
+```bash
+dvc remote modify localremote url /path/to/your/dvc-storage
+python scripts/prepare_dataset.py && dvc commit -f data/raw/students.csv && dvc push
+```
 
 **API keys: none required.** The language model is `Qwen2.5-1.5B-Instruct`
 running locally through `transformers`. Copy `.env.example` to `.env` if you
@@ -95,6 +111,15 @@ python -m src.compare_experiments
 # How much of the headline number is the model and how much is the split
 python -m src.split_sensitivity --splits 10
 
+# Calibrate the prediction interval and measure its coverage
+python -m src.conformal --config configs/config.yaml
+
+# Permutation importance, which decides what the app asks for when told too little
+python -m src.importance --config configs/config.yaml
+
+# Score the LLM feature extraction against 30 labelled queries
+python -m src.eval_extraction
+
 # Full test suite
 pytest tests/ -v
 
@@ -109,9 +134,11 @@ docker build -t student-grade-advisor .
 docker run -p 7860:7860 student-grade-advisor
 ```
 
-The image pulls the dataset from the committed DVC remote and trains the model
-at build time, so the container starts ready to answer rather than training on
-first request.
+The image rebuilds the dataset with `scripts/prepare_dataset.py` and trains the
+model at build time, so the container starts ready to answer rather than
+training on first request. It does **not** run `dvc pull`: `.dockerignore`
+excludes `.git`, DVC will not operate outside a Git repository, and the remote
+lives outside the build context anyway.
 
 **Verified, and not verified.** No Docker daemon was available while this was
 built, so the image itself has not been built end to end. What *was* verified is
@@ -196,6 +223,27 @@ substitutes the typical value, predicts again, and reports the shift. That is
 this model's real sensitivity to that value for this student, not a global
 importance score and not the language model's opinion.
 
+**The interval has a guarantee.** The band around the estimate is a
+90% **split conformal prediction interval**, not the mean
+absolute error wearing a disguise. A calibration split the model never trains
+on supplies absolute residuals, the conformal quantile of those residuals is
+the radius, and the result covers the true grade at the stated rate under
+exchangeability. Radius 3.44 grade points, measured coverage
+**89.5%** across 20 resplits
+(range 79.2% to 95.4%).
+An earlier version reported prediction plus or minus MAE and called it a
+"typical range", which was wrong: an average error carries no probability of
+containing anything.
+
+**Too little input gets a question, not an answer.** Predicting from one stated
+feature means imputing twenty nine and presenting the result as though it were
+about this student. The gate in `src/sufficiency.py` requires at least three
+stated features and at least one the model is actually sensitive to, where
+"sensitive" is measured by permutation importance rather than asserted. Eight
+of the thirty features cost nothing at all when shuffled. When the gate fails,
+the application asks for the most informative missing features, in measured
+order.
+
 **Numbers are checked.** Every figure in the generated prose is matched against
 the figures supplied. Anything unsupported discards the whole response in favour
 of a deterministic template that is correct by construction. It fires: during
@@ -257,9 +305,41 @@ looks like. The strongest single correlation with the target is `failures` at
 about -0.39 and nothing else clears 0.25. A model reporting R² of 0.9 on this
 data is reading a column it should not have.
 
+### How well does the LLM actually extract features?
+
+Measured, not asserted. `eval/extraction_cases.json` holds **30 naturally
+worded queries** with the feature values a careful human would pull out, 92
+expected values in all, including raw quantities where the schema stores codes,
+negations, hedges, and three queries that are not about a student at all.
+
+```
+python -m src.eval_extraction
+```
+
+| metric | value |
+| --- | --- |
+| precision | **90.2%** of the values it produced were right |
+| recall | **80.4%** of the values present were found |
+| F1 | 85.1% |
+| hallucination rate | 7.3% |
+| fully clean queries | 14/30 |
+
+Precision matters more than recall here, and the gap between them is the design
+working as intended. A missed value is imputed and the interface says so. An
+invented one is a number the user never gave, presented as though they had. The
+schema validator is what keeps precision high: it rejects rather than guesses.
+
+The 6 invented values were mostly `famrel` and `sex`, the model
+inferring a pronoun or a plausible default. The 2 wrong values were
+both `studytime`, where the user states hours and the schema stores a 1 to 4
+code.
+
 ### Testing
 
-**45 tests, 0.8 seconds, all passing.**
+**61 tests, under 10 seconds, all passing.** Run on every push by
+`.github/workflows/ci.yml`, which also rebuilds the dataset, checks its hash
+against the tracked version, retrains, and fails the build if the model misses
+the thresholds in `configs/config.yaml`.
 
 - **14 preprocessing tests.** Imputation fills every gap, the median is the
   right value (checked by hand), every function leaves its input untouched, bad
@@ -272,9 +352,17 @@ data is reading a column it should not have.
   to 20 grade scale. The model beats predicting the mean. The pipeline imputes
   rather than raising on incomplete rows. The threshold gate accepts and rejects
   in both directions.
-- **19 interface tests.** Schema coercion, JSON salvage, the verification gate,
-  the refusal paths, and an assertion that the response never claims a pass or
-  fail. The language model is stubbed, so the suite needs no 3GB download.
+- **22 interface tests.** Schema coercion, JSON salvage, the verification gate,
+  the refusal paths, the insufficient input path, an assertion that the
+  interval is labelled as conformal rather than "typical", and an assertion
+  that the response never claims a pass or fail. The language model and the
+  trained model are both stubbed, so the suite needs no 3GB download and no
+  MLflow database.
+- **13 gate and interval tests.** That one stated feature is never enough, that
+  features the model ignores do not count toward the threshold, that the
+  clarifying message names what is missing and contains no prediction, and that
+  the conformal radius satisfies its coverage guarantee including the finite
+  sample correction.
 
 ---
 
@@ -313,14 +401,30 @@ The verification gate came out of accepting that prompting had hit its limit.
 2. **A held out validation set for threshold tuning.** Right now the thresholds
    in `configs/config.yaml` were set by looking at test results, which is a mild
    form of the leakage this project is otherwise careful about.
-3. **Measure extraction accuracy properly.** I have anecdotes about what the
-   parser gets right. A labelled set of 50 sentences with expected feature
-   dictionaries would turn that into a number, and it is the number that most
-   deserves one.
-4. **Confidence intervals instead of a flat band.** The interface reports plus
-   or minus the mean absolute error for every student. A quantile regressor or a
-   conformal interval would say something true about *this* student rather than
-   about the average one.
+3. **An adaptive interval.** The conformal interval is the same width for every
+   student, because the score function is the plain absolute residual.
+   Normalizing by an estimate of local difficulty would give confident
+   predictions narrower bands and uncertain ones wider, which is more useful to
+   a counsellor than one band for everyone.
+4. **Multi turn clarification.** The gate asks for missing features once. A
+   real conversation would accept the answer, re-check, and ask again until it
+   had enough, rather than requiring the user to restate everything in a single
+   message.
+
+### What the first review caught
+
+The first submission was returned with four issues, all fair, all fixed:
+
+| issue | fix |
+| --- | --- |
+| The DVC remote was committed, so the data was in Git after all | Remote moved outside the repository; `scripts/prepare_dataset.py` rebuilds the tracked file and verifies its md5 |
+| The app predicted from a single stated feature | `src/sufficiency.py` gate, with the threshold set by measured importance, and the app asks instead |
+| MAE presented as a "typical range" | Replaced with a split conformal prediction interval, coverage measured at 89.5 percent against a 90 percent target |
+| The Dockerfile ran `dvc pull` without `.git` present | Build step now rebuilds the dataset from source, no DVC and no Git needed |
+
+Two suggestions were worth taking as well: GitHub Actions now runs the tests
+and reproduces the pipeline on every push, and the LLM extraction is scored
+against 30 labelled queries rather than described in prose.
 
 ---
 
@@ -329,7 +433,7 @@ The verification gate came out of accepting that prompting had hit its limit.
 ```
 configs/            YAML configs: one default plus four experiments
 data/               DVC tracked. Not in Git; the .dvc pointer is
-dvc-remote/         Local DVC remote, committed so dvc pull works on clone
+eval/               30 labelled queries for scoring feature extraction
 demo/               Screen recording of the application, GIF and MP4
 notebooks/          EDA: the leakage measurement and the split sensitivity
 reports/            Experiment comparison and split sensitivity output
@@ -343,6 +447,10 @@ src/
   compare_experiments.py mlflow.search_runs() ranking
   split_sensitivity.py   Variance across random splits
   schema.py              Feature schema: prompt, validation and tests in one place
+  sufficiency.py         Decides whether enough was said to be worth predicting
+  conformal.py           Split conformal prediction intervals
+  importance.py          Permutation importance, ranks what to ask for
+  eval_extraction.py     Scores the LLM feature extraction
   llm.py                 Extraction, explanation, verification gate
   predict.py             Model loading, imputation, driver counterfactuals
   app.py                 Gradio interface

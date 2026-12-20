@@ -639,3 +639,224 @@ Design constraints that held all the way through:
 2. State uncertainty honestly. The model is about 2 grade points out.
 3. An unknown feature is imputed and the count of imputed features is shown.
 4. Anything the validator cannot coerce is reported, never guessed.
+
+# Part 8: What the review caught, and the four fixes
+
+The first submission came back with four issues. All four were fair, and three
+of them are the kind that only a reader who actually ran the thing would find.
+Worth recording in full, because the fixes are more interesting than the
+original code.
+
+## 1. The DVC remote was committed, so the data was in Git after all
+
+> "DVC actually stores data on GitHub, which should be avoided. This is because
+> you added DVC storage to Git. The idea is the opposite: we don't store any
+> information in the repository."
+
+**Correct, and I had reasoned myself into it.** The Sprint 17 brief said both
+"a local remote is acceptable" and "a grader should be able to clone and run
+`dvc pull`". Those two only reconcile if the remote lives inside the repository,
+so that is what I did there and carried here.
+
+But reconciling them that way defeats the entire point. DVC exists so that
+large or changing data lives somewhere other than Git while the repository
+keeps a pointer. Committing the remote means committing the data in a less
+readable form. The pointer file is then decoration.
+
+**The fix:**
+
+```
+git rm -r --cached dvc-remote
+dvc remote add -d localremote ../dvc-storage -f
+```
+
+The remote is now a path outside the repository and gitignored. A fresh clone
+gets the `.dvc` pointer and no bytes, which is the correct state.
+
+The obvious objection is that a grader can no longer run `dvc pull`. The answer
+is that they never needed to, because the dataset is **regenerable**:
+`scripts/prepare_dataset.py` downloads from UCI and applies a seeded
+transformation. I added a hash check so the script proves it:
+
+```
+md5 ba89713bca6770b05718e8e60cb97436
+matches the version tracked in data/raw/students.csv.dvc
+```
+
+**The general lesson: if your data is deterministic from a public source, a
+build script is a better artifact than a binary blob**, and the `.dvc` pointer
+becomes the contract the script is checked against rather than a stand in for
+the data.
+
+## 2. It would predict from a single feature
+
+> "Currently, the application can generate a prediction even when the user
+> provides only one valid feature. The remaining features are automatically
+> filled with default values. This does not fully meet the requirement for
+> handling incomplete user input."
+
+This one stung, because I had built the imputation deliberately and tested it,
+and still missed what it meant at the interface. Saying "the student is 17"
+produced a confident grade with an explanation and a driver table. Twenty nine
+of the thirty values were the typical student's. The output was a prediction
+about the average student with the age changed, presented as though it were
+about theirs.
+
+**Imputation is correct inside the pipeline and wrong as a product default.**
+A model must receive a complete row. An application does not have to pretend
+one stated fact is enough to produce one.
+
+**The fix** is `src/sufficiency.py`, and the part worth copying is that the
+threshold is measured rather than invented. Two rules:
+
+1. At least three features stated.
+2. At least one of them in the top eight by **permutation importance**.
+
+Rule 2 is the one that matters. Three features the model is insensitive to are
+worth no more than zero, and I had no idea which those were until I measured:
+
+```
+failures          0.4561  ###########################
+school            0.0902  #####
+schoolsup         0.0569  ###
+higher            0.0556  ###
+age               0.0468  ##
+...
+8 of 30 features cost nothing when shuffled
+```
+
+`failures` is worth five times the next feature and eight features are worth
+literally nothing. So when the gate fails, the application asks for the top
+missing features **in measured order**, and the language model only phrases
+the question.
+
+## 3. MAE is not a prediction interval
+
+> "The application displays a 'Typical range' calculated as the predicted value
+> using the MAE. However, MAE does not represent a confidence or prediction
+> interval. This range has no established probability of containing the actual
+> value."
+
+Completely right and I should have caught it. I had been careful everywhere
+else about not implying more certainty than the model had, and then built a
+band out of an average error and put it on the screen next to the number. It
+reads as a confidence interval. It is not one. **Plus or minus the mean error
+has no coverage property at all.**
+
+**The fix** is split conformal prediction, which was the reviewer's own
+suggestion and is about twenty lines:
+
+1. Split the training data again, into a fit set and a calibration set.
+2. Fit on the fit set, predict the calibration set, take absolute residuals.
+3. The radius is the conformal quantile of those residuals.
+4. The interval is the prediction plus or minus that radius.
+
+The finite sample correction is the whole trick:
+
+```python
+level = np.ceil((n + 1) * (1 - alpha)) / n
+radius = np.quantile(residuals, level, method="higher")
+```
+
+Taking a plain 90th percentile of n residuals undercovers slightly, because the
+new point is a draw the calibration set has not seen. Ranking at
+`ceil((n+1)(1-alpha))/n` restores the guarantee.
+
+Measured on test data used for neither fitting nor calibration:
+
+```
+target coverage     90%
+radius              plus or minus 3.44 grade points
+across 20 seeds: mean 89.5%, range 79.2% to 95.4%
+```
+
+**89.5 percent against a 90 percent target, and that is with no assumption
+about the error distribution and no assumption about the model.** That is the
+appeal of conformal: the guarantee is distribution free.
+
+Note the honest cost. The old band was plus or minus 1.97. The real one is plus
+or minus 3.44, nearly twice as wide. The old number was not just unjustified,
+it was **flattering**, and that is the usual direction for this kind of error.
+
+## 4. The Dockerfile would not have built
+
+> "The .dockerignore file excludes the .git directory, but the Dockerfile
+> executes dvc pull. Since DVC expects a Git repository by default, the absence
+> of the .git directory may cause the Docker build to fail."
+
+This is the issue I am most glad someone found, because I had flagged in the
+README that the image was never built and verified only the pip resolution
+step. The reviewer read the Dockerfile and found the failure by reasoning,
+which is what I should have done.
+
+The chain: `.dockerignore` excludes `.git`, DVC refuses to run outside a Git
+repository, and `apt-get install git` installs the binary without creating a
+repository. The build would have failed at `dvc pull`.
+
+**The fix** removes the dependency rather than working around it. The image
+runs `scripts/prepare_dataset.py`, which needs neither Git nor DVC and produces
+the identical file. Also drops the `git` install, making the image smaller.
+
+**Lesson: "I verified the risky step" is not the same as "it works."** I checked
+the dependency resolution because that is what usually breaks, and the actual
+break was three lines further down.
+
+# Part 9: The two suggestions, both taken
+
+## GitHub Actions
+
+Two jobs, `test` then `pipeline`, the second depending on the first.
+`pipeline` rebuilds the data, asserts the hash matches the tracked version,
+trains, ranks the experiments, recalibrates the conformal interval and
+recomputes importance. The threshold gate in `src/train.py` still fails the
+build on a bad model.
+
+The hash assertion is the useful part: the build fails if the regenerated data
+differs from what the `.dvc` pointer records, which is the one way the
+reproducibility claim could quietly stop being true.
+
+## Measuring the extraction, instead of describing it
+
+> "The existing tests ... do not adequately evaluate the LLM's ability to
+> accurately extract features from natural language input."
+
+Fair, and I had written exactly this in my own reflection as a known gap. The
+deterministic parts were well tested and the one component that can drift was
+not tested at all.
+
+`eval/extraction_cases.json` holds 30 naturally worded queries with ground
+truth, 92 expected values, including raw quantities the schema stores as codes,
+negations, hedges and three queries that are not about a student.
+
+Scored per field rather than per query, because per query hides the detail:
+
+```
+precision        90.2%   of what it produced, how much was right
+recall           80.4%   of what was there, how much it found
+F1               85.1%
+hallucination     7.3%
+exact queries    14/30
+```
+
+**The gap between precision and recall is the design working.** A missed value
+is imputed and the interface says so. An invented value is a number the user
+never gave, presented as though they had. The schema validator is what keeps
+precision 10 points above recall: it rejects rather than guesses.
+
+The errors are informative. Both wrong values were `studytime`, where the user
+says hours and the schema stores a 1 to 4 code, which is the exact seam the raw
+quantity binning was built for and apparently does not cover every phrasing.
+The invented values were mostly `famrel` and `sex`, the model filling in a
+plausible default or inferring a pronoun.
+
+**A measured 90.2 percent with a named failure mode is worth more than a
+paragraph saying extraction works well.**
+
+---
+
+## Where this stands
+
+Four review issues fixed, two suggestions taken, **61 tests** passing,
+GitHub Actions running the pipeline on every push, and a demo re-recorded
+against the fixed application showing the clarifying question and the
+calibrated interval.

@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import gradio as gr
 
-from src.llm import explain_prediction, parse_features
+from src.llm import ask_clarifying, explain_prediction, parse_features
 from src.predict import GradePredictor
-from src.schema import FEATURE_NAMES
+from src.schema import FEATURE_NAMES, FEATURES_BY_NAME
+from src.sufficiency import check as check_sufficiency
+from src.sufficiency import clarifying_message
 
 EXAMPLES = [
     "She is 17, has failed two classes before, studies less than two hours a "
@@ -28,6 +30,7 @@ EXAMPLES = [
     "16 year old boy from a rural area, mother is a teacher, studies around "
     "six hours a week, never misses school and wants to go to university.",
     "He is 18 and in a relationship. I do not know anything about his family.",
+    "The student is 17.",
     "What is the capital of France?",
 ]
 
@@ -53,13 +56,22 @@ def predictor() -> GradePredictor:
 def format_details(result: dict) -> str:
     lines = [
         f"**Predicted final grade** {result['prediction']:.1f} out of 20",
-        f"**Typical range** {result['low']:.1f} to {result['high']:.1f}, "
-        f"the model is on average {result['uncertainty']:.1f} grade points out",
+        f"Mean absolute error of this model: {result['uncertainty']:.1f} grade "
+        f"points. That is an average error, not an interval.",
         "",
         f"Stated {result['n_stated']} of {result['n_features']} features. "
         f"The remaining {len(result['imputed'])} were filled with the value a "
         f"typical student in the data has.",
     ]
+
+    if result["interval_radius"] is not None:
+        lines.insert(
+            1,
+            f"**{result['interval_coverage']:.0%} prediction interval** "
+            f"{result['low']:.1f} to {result['high']:.1f}, calibrated by split "
+            f"conformal prediction. Measured coverage "
+            f"{result['interval_coverage_measured']:.1%} across 20 resplits.",
+        )
 
     if result["drivers"]:
         lines += ["", "**What moved the estimate**", "",
@@ -88,6 +100,15 @@ def format_details(result: dict) -> str:
     return "\n".join(lines)
 
 
+def format_rejected(parse) -> str:
+    if not parse.rejected:
+        return ""
+    rows = "\n".join(
+        f"- `{name}`: {reason}" for name, reason in parse.rejected.items()
+    )
+    return f"\n\n**Values I could not use**\n\n{rows}"
+
+
 def respond(message: str) -> tuple[str, str]:
     if not message or not message.strip():
         return NOT_ENOUGH, ""
@@ -97,18 +118,38 @@ def respond(message: str) -> tuple[str, str]:
     # Nothing usable came out. Two different causes, one honest reply: either
     # the text was not about a student, or it was too vague to pin a value on.
     if not parse.features:
-        detail = ""
-        if parse.rejected:
-            detail = "\n".join(
-                f"- `{name}`: {reason}" for name, reason in parse.rejected.items()
-            )
-            detail = f"\n\n**Values I could not use**\n\n{detail}"
-        return NOT_ENOUGH, detail
+        return NOT_ENOUGH, format_rejected(parse)
+
+    # Enough to be worth a prediction? Predicting from one or two stated values
+    # means filling twenty eight with typical ones and presenting the result as
+    # though it were about this student. Ask instead.
+    sufficiency = check_sufficiency(parse.provided)
+    if not sufficiency.sufficient:
+        fallback = clarifying_message(sufficiency, parse.provided)
+        question = ask_clarifying(
+            [FEATURES_BY_NAME[n].description for n in parse.provided
+             if n in FEATURES_BY_NAME],
+            sufficiency.questions,
+            sufficiency.reason,
+            fallback,
+        )
+        detail = (
+            f"**Not enough to estimate yet**\n\n"
+            f"Stated {sufficiency.n_stated} feature"
+            f"{'' if sufficiency.n_stated == 1 else 's'}. "
+            f"{fallback}"
+            f"{format_rejected(parse)}"
+        )
+        return question, detail
 
     result = predictor().predict(parse)
     explanation = explain_prediction(
         result["prediction"], parse, result["drivers"],
         result["uncertainty"], result["cohort_mean"],
+        interval=(
+            (result["low"], result["high"], result["interval_coverage"])
+            if result["interval_radius"] is not None else None
+        ),
     )
     return explanation, format_details(result)
 
@@ -121,9 +162,13 @@ def build_interface() -> gr.Blocks:
             "grade on the 0 to 20 scale from background and behaviour only, "
             "with no coursework marks, so it can be run in the first week of "
             "term.\n\n"
-            "It reports an estimate and what drove it. It does not tell you "
-            "whether a student will pass, because on that question the model "
-            "is no better than assuming everyone does."
+            "It reports an estimate, a calibrated prediction interval and "
+            "what drove it. It does not tell you whether a student will pass, "
+            "because on that question the model is no better than assuming "
+            "everyone does.\n\n"
+            "If you give it too little to go on it asks for more rather than "
+            "filling the gaps with typical values and calling the result a "
+            "prediction about your student."
         )
 
         with gr.Row():

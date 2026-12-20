@@ -22,7 +22,9 @@ Run once. After that, let DVC track the output.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import pathlib
 import zipfile
 from urllib.request import urlopen
 
@@ -77,6 +79,22 @@ def main() -> None:
         df.loc[mask, column] = np.nan
 
     df.to_csv(OUTPUT_PATH, index=False)
+
+    # Prove the regeneration matches the version DVC tracks. The injection is
+    # seeded, so this should hold on any machine and any pandas version, and if
+    # it ever stops holding the model would quietly be training on different
+    # data from the one the metrics were measured on.
+    digest = hashlib.md5(pathlib.Path(OUTPUT_PATH).read_bytes()).hexdigest()
+    pointer = pathlib.Path(f"{OUTPUT_PATH}.dvc")
+    if pointer.exists():
+        for line in pointer.read_text().splitlines():
+            stripped = line.strip().lstrip("-").strip()
+            if stripped.startswith("md5:"):
+                tracked = stripped.split("md5:", 1)[1].strip()
+                state = "matches" if tracked == digest else "DOES NOT MATCH"
+                print(f"\nmd5 {digest}")
+                print(f"{state} the version tracked in {pointer}")
+                break
 
     print(f"\nwrote {OUTPUT_PATH}: {df.shape[0]} rows, {df.shape[1]} columns")
     print(f"dropped: {', '.join(LEAKY_COLUMNS)}")

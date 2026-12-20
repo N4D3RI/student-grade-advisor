@@ -1,0 +1,157 @@
+{
+  "scoring": "neg_mean_absolute_error",
+  "n_repeats": 20,
+  "n_test": 130,
+  "ranked": [
+    {
+      "feature": "failures",
+      "importance": 0.4561,
+      "std": 0.0871
+    },
+    {
+      "feature": "school",
+      "importance": 0.0902,
+      "std": 0.0324
+    },
+    {
+      "feature": "schoolsup",
+      "importance": 0.0569,
+      "std": 0.0087
+    },
+    {
+      "feature": "higher",
+      "importance": 0.0556,
+      "std": 0.0437
+    },
+    {
+      "feature": "age",
+      "importance": 0.0468,
+      "std": 0.0154
+    },
+    {
+      "feature": "Walc",
+      "importance": 0.0355,
+      "std": 0.0085
+    },
+    {
+      "feature": "health",
+      "importance": 0.0257,
+      "std": 0.0109
+    },
+    {
+      "feature": "reason",
+      "importance": 0.0233,
+      "std": 0.0229
+    },
+    {
+      "feature": "studytime",
+      "importance": 0.0231,
+      "std": 0.0165
+    },
+    {
+      "feature": "Fedu",
+      "importance": 0.0213,
+      "std": 0.04
+    },
+    {
+      "feature": "famrel",
+      "importance": 0.0137,
+      "std": 0.0066
+    },
+    {
+      "feature": "sex",
+      "importance": 0.0136,
+      "std": 0.0136
+    },
+    {
+      "feature": "freetime",
+      "importance": 0.0119,
+      "std": 0.0077
+    },
+    {
+      "feature": "Dalc",
+      "importance": 0.009,
+      "std": 0.0152
+    },
+    {
+      "feature": "Mjob",
+      "importance": 0.0076,
+      "std": 0.008
+    },
+    {
+      "feature": "activities",
+      "importance": 0.0075,
+      "std": 0.0059
+    },
+    {
+      "feature": "address",
+      "importance": 0.0055,
+      "std": 0.0077
+    },
+    {
+      "feature": "famsup",
+      "importance": 0.0048,
+      "std": 0.0081
+    },
+    {
+      "feature": "Pstatus",
+      "importance": 0.0028,
+      "std": 0.0019
+    },
+    {
+      "feature": "nursery",
+      "importance": 0.0028,
+      "std": 0.0027
+    },
+    {
+      "feature": "absences",
+      "importance": 0.0019,
+      "std": 0.0316
+    },
+    {
+      "feature": "Medu",
+      "importance": 0.0005,
+      "std": 0.0132
+    },
+    {
+      "feature": "paid",
+      "importance": -0.0002,
+      "std": 0.0002
+    },
+    {
+      "feature": "famsize",
+      "importance": -0.0015,
+      "std": 0.0026
+    },
+    {
+      "feature": "guardian",
+      "importance": -0.0029,
+      "std": 0.0067
+    },
+    {
+      "feature": "romantic",
+      "importance": -0.0052,
+      "std": 0.0052
+    },
+    {
+      "feature": "Fjob",
+      "importance": -0.0053,
+      "std": 0.0061
+    },
+    {
+      "feature": "goout",
+      "importance": -0.0074,
+      "std": 0.0114
+    },
+    {
+      "feature": "traveltime",
+      "importance": -0.0086,
+      "std": 0.0071
+    },
+    {
+      "feature": "internet",
+      "importance": -0.0158,
+      "std": 0.0086
+    }
+  ]
+}

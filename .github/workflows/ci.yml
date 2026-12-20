@@ -1,0 +1,90 @@
+name: ML pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            -r requirements.txt
+
+      - name: Rebuild the dataset and check it against the tracked version
+        # The DVC remote lives outside the repository, so CI regenerates the
+        # file from its public source instead of pulling. The script prints
+        # whether the md5 matches data/raw/students.csv.dvc.
+        run: |
+          python scripts/prepare_dataset.py | tee /tmp/prepare.log
+          grep -q "matches the version tracked" /tmp/prepare.log
+
+      - name: Run the test suite
+        run: pytest tests/ -v
+
+  pipeline:
+    name: Reproduce the pipeline
+    runs-on: ubuntu-latest
+    # Only once the tests pass. Training on code that fails its own tests
+    # produces an artifact nobody should trust.
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            -r requirements.txt
+
+      - name: Rebuild the dataset
+        run: python scripts/prepare_dataset.py
+
+      - name: Train and enforce performance thresholds
+        # src/train.py exits non-zero when a metric misses its floor in
+        # configs/config.yaml, which fails this job and blocks the merge.
+        run: python -m src.train --config configs/config.yaml
+
+      - name: Rank the experiments
+        run: python -m src.compare_experiments
+
+      - name: Calibrate the prediction interval and check its coverage
+        run: python -m src.conformal --config configs/config.yaml --repeats 5
+
+      - name: Recompute permutation importance
+        run: python -m src.importance --config configs/config.yaml --repeats 5
+
+      - name: Summarize
+        if: always()
+        run: |
+          for f in models/last_run.json reports/conformal.json; do
+            [ -f "$f" ] && { echo "--- $f"; cat "$f"; }
+          done
+
+      - name: Upload the run reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pipeline-reports
+          path: |
+            models/last_run.json
+            reports/
+          if-no-files-found: ignore

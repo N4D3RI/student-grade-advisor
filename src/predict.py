@@ -30,6 +30,7 @@ from src.schema import (
 
 BEST_RUN_PATH = Path("reports/best_run.json")
 SENSITIVITY_PATH = Path("reports/split_sensitivity.json")
+CONFORMAL_PATH = Path("reports/conformal.json")
 GRADE_MIN, GRADE_MAX = 0.0, 20.0
 
 
@@ -67,12 +68,37 @@ class GradePredictor:
         self.best_run = json.loads(BEST_RUN_PATH.read_text())
 
         mlflow.set_tracking_uri(config.mlflow["tracking_uri"])
-        self.model = mlflow.sklearn.load_model(self.best_run["model_uri"])
+        try:
+            self.model = mlflow.sklearn.load_model(self.best_run["model_uri"])
+        except Exception as error:
+            # reports/best_run.json is committed so the repository records which
+            # run won, but a run id only resolves against the MLflow database
+            # that produced it. A fresh clone has the file and not the database,
+            # and MLflow's own error for that is unhelpful.
+            raise RuntimeError(
+                f"Could not load the model at {self.best_run['model_uri']}. "
+                "reports/best_run.json records a run from a previous MLflow "
+                "database. Train first:\n"
+                "  python -m src.train --config configs/config.yaml\n"
+                "  python -m src.compare_experiments\n"
+                f"Underlying error: {error}"
+            ) from error
 
         self.cohort_mean = float(self.df[TARGET].mean())
+        # Mean absolute error, reported as the model's typical error. It is NOT
+        # used to build the interval.
         self.uncertainty = 2.0
         if SENSITIVITY_PATH.exists():
             self.uncertainty = json.loads(SENSITIVITY_PATH.read_text())["mae_mean"]
+
+        # The interval radius comes from split conformal calibration, which has
+        # an actual coverage guarantee. An earlier version of this application
+        # used the MAE above as a radius and called the result a "typical
+        # range". That was wrong: an average error is not an interval and
+        # carries no probability of containing the true value.
+        self.conformal = None
+        if CONFORMAL_PATH.exists():
+            self.conformal = json.loads(CONFORMAL_PATH.read_text())
 
     def build_row(self, features: dict) -> pd.DataFrame:
         """One row: stated values where given, typical values everywhere else."""
@@ -151,11 +177,23 @@ class GradePredictor:
     def predict(self, parse: ParseResult) -> dict:
         """Everything the interface and the explanation prompt need."""
         prediction = self.raw_predict(parse.features)
+
+        if self.conformal:
+            radius = self.conformal["radius"]
+            coverage = self.conformal["target_coverage"]
+        else:
+            radius, coverage = None, None
+
         return {
             "prediction": round(prediction, 2),
             "uncertainty": round(self.uncertainty, 2),
-            "low": round(max(GRADE_MIN, prediction - self.uncertainty), 1),
-            "high": round(min(GRADE_MAX, prediction + self.uncertainty), 1),
+            "interval_radius": radius,
+            "interval_coverage": coverage,
+            "interval_coverage_measured": (
+                self.conformal["coverage_over_seeds_mean"] if self.conformal else None
+            ),
+            "low": round(max(GRADE_MIN, prediction - radius), 1) if radius else None,
+            "high": round(min(GRADE_MAX, prediction + radius), 1) if radius else None,
             "pass_mark": PASS_MARK,
             "cohort_mean": round(self.cohort_mean, 2),
             "drivers": self.drivers(parse.features),

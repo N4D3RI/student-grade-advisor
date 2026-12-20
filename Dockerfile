@@ -10,12 +10,6 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# git is needed because DVC refuses to operate outside a repository, and the
-# dataset is pulled from the in repo DVC remote at build time.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
-
 # Dependencies first, so a source change does not invalidate the pip layer.
 # The CPU wheel index keeps torch from pulling several GB of CUDA libraries
 # that are useless in this image.
@@ -25,12 +19,21 @@ RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/wh
 
 COPY . .
 
-# Materialize the dataset from the committed DVC remote, then train the model
-# the application loads. Doing it at build time means the container starts
-# ready to answer rather than training on first request.
-RUN dvc pull \
+# Build the dataset from its public source rather than pulling it with DVC.
+#
+# An earlier version ran "dvc pull" here and would have failed: .dockerignore
+# excludes .git, DVC refuses to operate outside a Git repository, and
+# installing git does not create one. The DVC remote also lives outside the
+# repository now, so it is not present in the build context at all.
+#
+# scripts/prepare_dataset.py downloads from the UCI archive and regenerates the
+# file byte for byte, verified against the md5 in data/raw/students.csv.dvc, so
+# the image trains on exactly the tracked data version.
+RUN python scripts/prepare_dataset.py \
     && python -m src.train --config configs/config.yaml \
-    && python -m src.compare_experiments
+    && python -m src.compare_experiments \
+    && python -m src.conformal --config configs/config.yaml --repeats 5 \
+    && python -m src.importance --config configs/config.yaml --repeats 5
 
 EXPOSE 7860
 

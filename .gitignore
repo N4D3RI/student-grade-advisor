@@ -2,6 +2,12 @@
 data/raw/*.csv
 data/processed/
 
+# The DVC remote is a path OUTSIDE this repository. Storing it inside, as an
+# earlier version of this project did, means the data ends up in Git after all,
+# which defeats the point of tracking it with DVC.
+dvc-storage/
+/dvc-remote/
+
 # Model artifacts
 models/
 *.pkl

@@ -155,3 +155,71 @@ def test_a_parse_with_only_rejected_values_explains_what_failed(monkeypatch):
     answer, details = app.respond("my mum is an astronaut")
     assert "could not find anything about a student" in answer.lower()
     assert "Mjob" in details
+
+
+# --- the insufficient input path ------------------------------------------
+
+def test_one_stated_feature_asks_a_question_instead_of_predicting(monkeypatch):
+    """The reviewer's case. One valid feature must produce a request for more,
+    not a prediction built from twenty nine imputed values."""
+    from src import app
+
+    monkeypatch.setattr(app, "parse_features", lambda text: validate({"age": 17}))
+    monkeypatch.setattr(
+        app, "ask_clarifying",
+        lambda stated, wanted, reason, fallback: fallback,
+    )
+
+    answer, details = app.respond("The student is 17.")
+    assert "out of 20" not in answer
+    assert "Not enough to estimate yet" in details
+
+
+def test_a_sufficient_description_still_predicts(monkeypatch):
+    """Stubs the trained model too, so the suite needs no MLflow database."""
+    from src import app
+
+    class StubPredictor:
+        def predict(self, parse):
+            return {
+                "prediction": 8.9, "uncertainty": 1.97,
+                "interval_radius": 3.44, "interval_coverage": 0.9,
+                "interval_coverage_measured": 0.895,
+                "low": 5.5, "high": 12.3, "drivers": [], "rejected": {},
+                "stated": parse.provided, "imputed": parse.missing,
+                "n_stated": len(parse.provided), "n_features": 30,
+                "model_name": "stub", "pass_mark": 10, "cohort_mean": 11.91,
+            }
+
+    monkeypatch.setattr(
+        app, "parse_features",
+        lambda text: validate({"age": 17, "failures": 2, "absences": 12}),
+    )
+    monkeypatch.setattr(app, "predictor", lambda: StubPredictor())
+    monkeypatch.setattr(
+        app, "explain_prediction",
+        lambda *args, **kwargs: "stub explanation",
+    )
+
+    answer, details = app.respond("stub")
+    assert answer == "stub explanation"
+    assert "Predicted final grade" in details
+
+
+def test_the_interval_is_labelled_as_a_conformal_prediction_interval(monkeypatch):
+    """Guards against the wording the reviewer objected to coming back."""
+    from src import app
+
+    result = {
+        "prediction": 8.9, "uncertainty": 1.97,
+        "interval_radius": 3.44, "interval_coverage": 0.9,
+        "interval_coverage_measured": 0.895,
+        "low": 5.5, "high": 12.3, "drivers": [], "rejected": {},
+        "stated": ["age"], "imputed": [], "n_stated": 1, "n_features": 30,
+        "model_name": "baseline_random_forest", "pass_mark": 10,
+        "cohort_mean": 11.91,
+    }
+    text = app.format_details(result)
+    assert "prediction interval" in text
+    assert "Typical range" not in text
+    assert "conformal" in text

@@ -1,0 +1,16 @@
+{
+  "alpha": 0.1,
+  "target_coverage": 0.9,
+  "radius": 3.4363,
+  "empirical_coverage": 0.8462,
+  "mean_interval_width": 6.8726,
+  "n_fit": 389,
+  "n_calibration": 130,
+  "n_test": 130,
+  "random_state": 18,
+  "method": "split conformal, absolute residual score",
+  "coverage_over_seeds_mean": 0.895,
+  "coverage_over_seeds_min": 0.7923,
+  "coverage_over_seeds_max": 0.9538,
+  "repeats": 20
+}
