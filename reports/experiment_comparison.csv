@@ -1,6 +1,6 @@
 run_id,run_name,model_type,n_features,data_version,threshold_check,mae,rmse,r2,pass_accuracy,baseline_mae
-516198abb6cd405ebc5edea9a441d650,baseline_random_forest,random_forest,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.8527,2.4824,0.3607,0.8692,2.3414
-7726fdabe7cd4b668b0bcf8801ebf66f,ridge_regression,ridge,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.8695,2.6015,0.2978,0.8615,2.3414
-da9d1109cab4498b8afa0ac50acc3f9f,gradient_boosting_shallow,gradient_boosting,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.9619,2.5632,0.3184,0.8231,2.3414
-e6e7ee69e3b94d90a7ce023b36b9cc13,counselor_lite_subset,random_forest,14,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.0241,2.6139,0.2911,0.8308,2.3414
-39d1156400f94d4db8ba42c4309f5ffb,neural_network_small,neural_network,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.0561,2.7328,0.2251,0.8231,2.3414
+49a4e71fd9a54c24b88cf6bd0acafd07,baseline_random_forest,random_forest,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.8889,2.5464,0.3273,0.8538,2.3348
+18fdbcbc9049454592c296a02efbf429,ridge_regression,ridge,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,1.9798,2.6853,0.2519,0.8231,2.3348
+711b8466e6034e0fb6acc65220536f74,gradient_boosting_shallow,gradient_boosting,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.0484,2.7228,0.2308,0.8462,2.3348
+a3c8ebdd8a4a48789db66248aadc0cc9,counselor_lite_subset,random_forest,14,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.0517,2.6879,0.2504,0.8231,2.3348
+4243c774628140d084fb30c1dc8e48a5,neural_network_small,neural_network,30,dvc:ba89713bca6770b05718e8e60cb97436,pass,2.073,2.7501,0.2153,0.8308,2.3348

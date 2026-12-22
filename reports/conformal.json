@@ -1,16 +1,93 @@
 {
   "alpha": 0.1,
   "target_coverage": 0.9,
-  "radius": 3.4363,
-  "empirical_coverage": 0.8462,
-  "mean_interval_width": 6.8726,
-  "n_fit": 389,
+  "buckets": [
+    3,
+    5,
+    8,
+    12,
+    20,
+    30
+  ],
+  "radius_by_stated": {
+    "3": 4.2185,
+    "5": 3.6825,
+    "8": 3.6433,
+    "12": 3.5489,
+    "20": 3.3546,
+    "30": 3.4363
+  },
   "n_calibration": 130,
-  "n_test": 130,
-  "random_state": 18,
-  "method": "split conformal, absolute residual score",
-  "coverage_over_seeds_mean": 0.895,
-  "coverage_over_seeds_min": 0.7923,
-  "coverage_over_seeds_max": 0.9538,
-  "repeats": 20
+  "draws_per_row": 8,
+  "method": "split conformal, absolute residual score, masked calibration",
+  "coverage_on_test": {
+    "3": {
+      "coverage": 0.9029,
+      "radius": 4.2185,
+      "mean_width": 8.437,
+      "n": 1040
+    },
+    "5": {
+      "coverage": 0.8702,
+      "radius": 3.6825,
+      "mean_width": 7.365,
+      "n": 1040
+    },
+    "8": {
+      "coverage": 0.876,
+      "radius": 3.6433,
+      "mean_width": 7.2866,
+      "n": 1040
+    },
+    "12": {
+      "coverage": 0.8606,
+      "radius": 3.5489,
+      "mean_width": 7.0978,
+      "n": 1040
+    },
+    "20": {
+      "coverage": 0.8471,
+      "radius": 3.3546,
+      "mean_width": 6.7092,
+      "n": 1040
+    },
+    "30": {
+      "coverage": 0.8462,
+      "radius": 3.4363,
+      "mean_width": 6.8726,
+      "n": 130
+    }
+  },
+  "typical_values": {
+    "school": "GP",
+    "sex": "F",
+    "age": 17.0,
+    "address": "U",
+    "famsize": "GT3",
+    "Pstatus": "T",
+    "Medu": 2.0,
+    "Fedu": 2.0,
+    "Mjob": "other",
+    "Fjob": "other",
+    "reason": "course",
+    "guardian": "mother",
+    "traveltime": 1.0,
+    "studytime": 2.0,
+    "failures": 0.0,
+    "schoolsup": "no",
+    "famsup": "yes",
+    "paid": "no",
+    "activities": "no",
+    "nursery": "yes",
+    "higher": "yes",
+    "internet": "yes",
+    "romantic": "no",
+    "famrel": 4.0,
+    "freetime": 3.0,
+    "goout": 3.0,
+    "Dalc": 1.0,
+    "Walc": 2.0,
+    "health": 4.0,
+    "absences": 2.0
+  }
 }

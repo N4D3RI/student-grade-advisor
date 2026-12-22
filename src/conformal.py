@@ -1,52 +1,52 @@
-"""Split conformal prediction intervals.
+"""Split conformal prediction intervals, calibrated the way the app is used.
 
-The first version of this application reported a range of the prediction plus
-or minus the mean absolute error and called it a "typical range". That was
-wrong, and a reviewer was right to say so: MAE is an average error, not an
-interval, and a band built from it has **no stated probability of containing
-the true value**. It reads like a confidence interval and is not one.
+Two corrections from review, both about the gap between how the interval was
+calibrated and how the model is actually served.
 
-Split conformal prediction fixes that with one idea and almost no assumptions.
-Hold out a calibration set the model never trains on, measure the absolute
-residuals it makes there, and take the appropriate quantile of those residuals
-as a radius. Under exchangeability, the resulting interval covers the true
-value at the chosen rate, whatever the model is and whatever the error
-distribution looks like.
+**The calibrated model must be the served model.** The first version fitted a
+throwaway model on a 389 row fit split to collect residuals, while the
+application loaded a different model trained on all 519 rows, calibration set
+included. That breaks the guarantee twice over: the residuals describe a model
+nobody runs, and the served model has already seen the points used to measure
+its own error, so those residuals are optimistically small. Calibration now
+happens inside `src/train.py`, against the same fitted pipeline that gets
+logged and served.
 
-    python -m src.conformal --config configs/config.yaml --alpha 0.1
+The cost of holding a calibration set out of training is 0.012 grade points of
+MAE, measured over twelve splits. That is nothing, so there is no reason to
+reach for a cleverer scheme like CV+ to recover the data.
 
-Writes reports/conformal.json and prints the empirical coverage measured on a
-test set that was used for neither training nor calibration.
+**The calibration must reflect how much the user actually states.** The first
+version calibrated on complete rows while the application predicts from as few
+as three stated features, with the other twenty seven filled in. A row that is
+nine tenths imputed is more uncertain than a complete one, and one radius for
+both understates the first and overstates the second. Radii are now calibrated
+per stated-feature bucket by simulating that masking on the calibration set.
 """
 from __future__ import annotations
 
-import argparse
-import json
-from pathlib import Path
-
 import numpy as np
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import Pipeline
+import pandas as pd
 
-from src.config import load_config
-from src.data import load_dataset
-from src.preprocess import build_preprocessor, select_features, split_features_target
-
-REPORTS_DIR = Path("reports")
 GRADE_MIN, GRADE_MAX = 0.0, 20.0
+
+# How many features the user has stated. The application's own gate refuses
+# fewer than three, and thirty is everything.
+STATED_BUCKETS = (3, 5, 8, 12, 20, 30)
+
+# Masked draws per calibration row. More draws means a steadier radius at the
+# cost of calibration time; the rows are reused, not invented, so this reduces
+# simulation noise rather than manufacturing data.
+DRAWS_PER_ROW = 8
 
 
 def conformal_radius(residuals: np.ndarray, alpha: float = 0.1) -> float:
     """The conformal quantile of the absolute residuals.
 
-    The finite sample correction is the whole trick. Taking a plain empirical
-    quantile of n residuals gives coverage slightly below the target, because
-    the new point is a draw the calibration set has not seen. Ranking at
-
-        ceil((n + 1) * (1 - alpha)) / n
-
-    instead restores the guarantee: with n calibration points the interval
-    covers at least 1 - alpha of the time.
+    The finite sample correction is the trick. A plain empirical quantile of n
+    residuals undercovers, because the new point is a draw the calibration set
+    has not seen. Ranking at ceil((n + 1) * (1 - alpha)) / n restores the
+    guarantee.
     """
     n = len(residuals)
     if n == 0:
@@ -54,105 +54,269 @@ def conformal_radius(residuals: np.ndarray, alpha: float = 0.1) -> float:
 
     level = np.ceil((n + 1) * (1 - alpha)) / n
     if level > 1:
-        # Too few calibration points to guarantee this alpha at all.
+        # Too few calibration points to promise this alpha at all, so promise
+        # the most the data supports rather than a smaller number that would
+        # imply a guarantee it cannot make.
         return float(np.max(residuals))
     return float(np.quantile(residuals, level, method="higher"))
 
 
-def calibrate(config_path: str, alpha: float = 0.1, seed: int | None = None) -> dict:
-    """Fit, calibrate and measure coverage on three disjoint splits."""
-    config = load_config(config_path)
-    from src.train import build_model  # imported here to avoid a cycle
+def typical_values(X: pd.DataFrame) -> pd.Series:
+    """The value a typical student has for every feature.
 
-    df = load_dataset(config.data["path"])
-    X, y = split_features_target(df)
-    X = select_features(X, config.data.get("features"))
+    Computed from the fitting data only. An earlier version took these from the
+    whole dataset, which let test rows influence what the application imputes.
+    """
+    values = {}
+    for column in X.columns:
+        series = X[column].dropna()
+        if pd.api.types.is_numeric_dtype(series):
+            values[column] = float(series.median())
+        else:
+            values[column] = series.mode().iloc[0]
+    return pd.Series(values)
 
-    random_state = config.training["random_state"] if seed is None else seed
 
-    # Three way split. The test set here is the same one train.py holds out, so
-    # the coverage number below is measured on data the model has never seen in
-    # any capacity.
-    X_fit_cal, X_test, y_fit_cal, y_test = train_test_split(
-        X, y, test_size=config.training["test_size"], random_state=random_state
-    )
-    X_fit, X_cal, y_fit, y_cal = train_test_split(
-        X_fit_cal, y_fit_cal, test_size=0.25, random_state=random_state
-    )
+def stating_weights(columns: list[str], ranking: list[str] | None) -> np.ndarray:
+    """How likely each feature is to be one the user states.
 
-    pipeline = Pipeline(
-        [
-            ("preprocess", build_preprocessor(
-                X_fit,
-                numeric_strategy=config.training.get("numeric_impute", "median"),
-                scale_numeric=config.training.get("scale_numeric", True),
-            )),
-            ("model", build_model(config.model)),
-        ]
-    ).fit(X_fit, y_fit)
+    Not uniform, deliberately. The application asks for the features that move
+    the model most, so the sets users end up stating skew informative. Drawing
+    uniformly would simulate users volunteering the features the model ignores
+    and would make every interval look wider than it is in practice.
 
-    calibration_residuals = np.abs(y_cal - pipeline.predict(X_cal))
-    radius = conformal_radius(calibration_residuals.to_numpy(), alpha)
+    Weights decay with rank. Unranked features keep a small non zero weight,
+    because a user can always mention something nobody asked for.
+    """
+    if not ranking:
+        return np.ones(len(columns)) / len(columns)
 
-    predictions = pipeline.predict(X_test)
-    low = np.clip(predictions - radius, GRADE_MIN, GRADE_MAX)
-    high = np.clip(predictions + radius, GRADE_MIN, GRADE_MAX)
-    covered = ((y_test >= low) & (y_test <= high)).mean()
+    position = {name: index for index, name in enumerate(ranking)}
+    weights = np.array([
+        1.0 / (position[name] + 1) if name in position else 0.05
+        for name in columns
+    ])
+    return weights / weights.sum()
+
+
+def mask_to_k(
+    X: pd.DataFrame,
+    k: int,
+    typical: pd.Series,
+    rng: np.random.Generator,
+    weights: np.ndarray,
+) -> pd.DataFrame:
+    """Keep k stated features per row, fill the rest with typical values.
+
+    This is exactly what `GradePredictor.build_row` does at serving time: the
+    stated values go in, everything else takes the typical value.
+    """
+    columns = list(X.columns)
+    n_rows, n_cols = len(X), len(columns)
+    if k >= n_cols:
+        return X.copy()
+
+    # Weighted sampling without replacement, k per row, vectorized with the
+    # Gumbel top-k trick: perturb log weights with Gumbel noise and take the k
+    # largest. Equivalent to successive weighted draws, and it runs on the
+    # whole calibration set at once instead of looping over rows.
+    gumbel = rng.gumbel(size=(n_rows, n_cols))
+    keys = np.log(weights)[None, :] + gumbel
+    kept_index = np.argpartition(-keys, kth=k - 1, axis=1)[:, :k]
+
+    keep = np.zeros((n_rows, n_cols), dtype=bool)
+    np.put_along_axis(keep, kept_index, True, axis=1)
+
+    masked = X.copy()
+    for position, column in enumerate(columns):
+        drop = ~keep[:, position]
+        if drop.any():
+            masked.loc[masked.index[drop], column] = typical[column]
+
+    return masked
+
+
+def residuals_at_k(
+    pipeline, X: pd.DataFrame, y: pd.Series, k: int, typical: pd.Series,
+    ranking: list[str] | None, seed: int, draws: int = DRAWS_PER_ROW,
+) -> np.ndarray:
+    """Absolute residuals when only k features are stated."""
+    rng = np.random.default_rng(seed + k)
+    weights = stating_weights(list(X.columns), ranking)
+
+    collected = []
+    repeats = 1 if k >= len(X.columns) else draws
+    for _ in range(repeats):
+        masked = mask_to_k(X, k, typical, rng, weights)
+        predictions = np.clip(pipeline.predict(masked), GRADE_MIN, GRADE_MAX)
+        collected.append(np.abs(y.to_numpy() - predictions))
+
+    return np.concatenate(collected)
+
+
+def calibrate(
+    pipeline, X_cal: pd.DataFrame, y_cal: pd.Series, typical: pd.Series,
+    ranking: list[str] | None = None, alpha: float = 0.1, seed: int = 18,
+    buckets: tuple[int, ...] = STATED_BUCKETS, draws: int = DRAWS_PER_ROW,
+) -> dict:
+    """A radius for each stated-feature bucket, from one fitted pipeline."""
+    radii = {}
+    for k in buckets:
+        residuals = residuals_at_k(
+            pipeline, X_cal, y_cal, k, typical, ranking, seed, draws
+        )
+        radii[k] = round(conformal_radius(residuals, alpha), 4)
 
     return {
         "alpha": alpha,
         "target_coverage": round(1 - alpha, 4),
-        "radius": round(radius, 4),
-        "empirical_coverage": round(float(covered), 4),
-        "mean_interval_width": round(float(np.mean(high - low)), 4),
-        "n_fit": int(len(X_fit)),
+        "buckets": list(buckets),
+        "radius_by_stated": {str(k): radii[k] for k in buckets},
         "n_calibration": int(len(X_cal)),
-        "n_test": int(len(X_test)),
-        "random_state": int(random_state),
-        "method": "split conformal, absolute residual score",
+        "draws_per_row": draws,
+        "method": "split conformal, absolute residual score, masked calibration",
+    }
+
+
+def measure_coverage(
+    pipeline, X_test: pd.DataFrame, y_test: pd.Series, typical: pd.Series,
+    radii: dict, ranking: list[str] | None = None, seed: int = 99,
+    buckets: tuple[int, ...] = STATED_BUCKETS, draws: int = DRAWS_PER_ROW,
+) -> dict:
+    """Empirical coverage per bucket, on rows used for neither fit nor calibration."""
+    out = {}
+    for k in buckets:
+        radius = radii[str(k)] if isinstance(list(radii)[0], str) else radii[k]
+        residuals = residuals_at_k(
+            pipeline, X_test, y_test, k, typical, ranking, seed, draws
+        )
+        out[str(k)] = {
+            "coverage": round(float((residuals <= radius).mean()), 4),
+            "radius": radius,
+            "mean_width": round(float(2 * radius), 4),
+            "n": int(len(residuals)),
+        }
+    return out
+
+
+def radius_for(radii: dict, n_stated: int, buckets=STATED_BUCKETS) -> float:
+    """The radius to use for a request that stated n features.
+
+    Rounds DOWN to the nearest calibrated bucket, so a request that stated
+    seven features gets the width measured at five rather than the narrower one
+    measured at eight. Rounding the other way would quote an interval
+    calibrated on more information than the user actually gave.
+    """
+    eligible = [k for k in buckets if k <= n_stated]
+    chosen = max(eligible) if eligible else min(buckets)
+    return float(radii[str(chosen)]), chosen
+
+
+def _verify(config_path: str, seeds: int, alpha: float) -> dict:
+    """Repeat the whole fit, calibrate and measure cycle across seeds.
+
+    One test split of 130 students is a noisy place to read coverage off, so
+    the number worth quoting is the average over many resplits. Each seed
+    refits the model, recalibrates against that fit, and measures on rows used
+    for neither.
+    """
+    from sklearn.model_selection import train_test_split
+    from sklearn.pipeline import Pipeline
+
+    from src.config import load_config
+    from src.data import load_dataset
+    from src.preprocess import build_preprocessor, select_features, split_features_target
+    from src.sufficiency import load_ranking
+    from src.train import build_model
+
+    config = load_config(config_path)
+    df = load_dataset(config.data["path"])
+    X, y = split_features_target(df)
+    X = select_features(X, config.data.get("features"))
+    ranking = load_ranking()
+
+    per_seed = []
+    for seed in range(seeds):
+        X_tr_full, X_te, y_tr_full, y_te = train_test_split(
+            X, y, test_size=config.training["test_size"], random_state=seed
+        )
+        X_tr, X_cal, y_tr, y_cal = train_test_split(
+            X_tr_full, y_tr_full,
+            test_size=config.training.get("calibration_size", 0.25),
+            random_state=seed,
+        )
+        pipeline = Pipeline(
+            [("preprocess", build_preprocessor(X_tr)), ("model", build_model(config.model))]
+        ).fit(X_tr, y_tr)
+
+        typical = typical_values(X_tr)
+        calibrated = calibrate(
+            pipeline, X_cal, y_cal, typical, ranking=ranking, alpha=alpha, seed=seed
+        )
+        coverage = measure_coverage(
+            pipeline, X_te, y_te, typical,
+            calibrated["radius_by_stated"], ranking=ranking, seed=1000 + seed,
+        )
+        per_seed.append(
+            {
+                "seed": seed,
+                "radius": calibrated["radius_by_stated"],
+                "coverage": {k: v["coverage"] for k, v in coverage.items()},
+            }
+        )
+
+    summary = {}
+    for k in STATED_BUCKETS:
+        coverages = [row["coverage"][str(k)] for row in per_seed]
+        radii = [row["radius"][str(k)] for row in per_seed]
+        summary[str(k)] = {
+            "coverage_mean": round(float(np.mean(coverages)), 4),
+            "coverage_min": round(float(np.min(coverages)), 4),
+            "coverage_max": round(float(np.max(coverages)), 4),
+            "radius_mean": round(float(np.mean(radii)), 4),
+        }
+
+    return {
+        "alpha": alpha,
+        "target_coverage": round(1 - alpha, 4),
+        "seeds": seeds,
+        "buckets": list(STATED_BUCKETS),
+        "by_stated": summary,
+        "per_seed": per_seed,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Calibrate prediction intervals.")
+    import argparse
+    import json
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(
+        description="Verify conformal coverage across resplits."
+    )
     parser.add_argument("--config", default="configs/config.yaml")
-    parser.add_argument("--alpha", type=float, default=0.1,
-                        help="Miscoverage rate. 0.1 gives a 90 percent interval.")
-    parser.add_argument("--repeats", type=int, default=20,
-                        help="Seeds to average coverage over, as a sanity check.")
+    parser.add_argument("--alpha", type=float, default=0.1)
+    parser.add_argument("--seeds", type=int, default=20)
     args = parser.parse_args()
 
-    result = calibrate(args.config, args.alpha)
+    result = _verify(args.config, args.seeds, args.alpha)
 
-    print("=" * 70)
-    print("SPLIT CONFORMAL CALIBRATION")
-    print("=" * 70)
-    print(f"target coverage     {result['target_coverage']:.0%}")
-    print(f"radius              plus or minus {result['radius']:.2f} grade points")
-    print(f"empirical coverage  {result['empirical_coverage']:.1%} "
-          f"on {result['n_test']} held out students")
-    print(f"mean width          {result['mean_interval_width']:.2f} grade points")
-    print(f"split               {result['n_fit']} fit / "
-          f"{result['n_calibration']} calibrate / {result['n_test']} test")
+    print("=" * 74)
+    print(f"CONFORMAL COVERAGE, target {result['target_coverage']:.0%}, "
+          f"{result['seeds']} resplits")
+    print("=" * 74)
+    print(f"{'stated':<10}{'radius':>10}{'coverage':>12}{'min':>10}{'max':>10}")
+    for k in STATED_BUCKETS:
+        row = result["by_stated"][str(k)]
+        print(f"{k:<10}{row['radius_mean']:>10.2f}{row['coverage_mean']:>11.1%}"
+              f"{row['coverage_min']:>10.1%}{row['coverage_max']:>10.1%}")
+    print("-" * 74)
+    print("The radius widens as the user states less, which is the point: a row")
+    print("that is nine tenths imputed is more uncertain than a complete one.")
 
-    # One split's coverage is itself noisy on 130 students, so repeat it.
-    coverages = []
-    for seed in range(args.repeats):
-        coverages.append(calibrate(args.config, args.alpha, seed=seed)
-                         ["empirical_coverage"])
-    result["coverage_over_seeds_mean"] = round(float(np.mean(coverages)), 4)
-    result["coverage_over_seeds_min"] = round(float(np.min(coverages)), 4)
-    result["coverage_over_seeds_max"] = round(float(np.max(coverages)), 4)
-    result["repeats"] = args.repeats
-
-    print("-" * 70)
-    print(f"across {args.repeats} seeds: mean {result['coverage_over_seeds_mean']:.1%}, "
-          f"range {result['coverage_over_seeds_min']:.1%} to "
-          f"{result['coverage_over_seeds_max']:.1%}")
-
-    REPORTS_DIR.mkdir(exist_ok=True)
-    (REPORTS_DIR / "conformal.json").write_text(json.dumps(result, indent=2))
-    print(f"\nwrote {REPORTS_DIR}/conformal.json")
+    Path("reports").mkdir(exist_ok=True)
+    Path("reports/conformal_coverage.json").write_text(json.dumps(result, indent=2))
+    print("\nwrote reports/conformal_coverage.json")
     return 0
 
 

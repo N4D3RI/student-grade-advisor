@@ -8,6 +8,7 @@ non-zero if the result misses its thresholds.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -27,8 +28,15 @@ from src.data import (
     split_dataset,
     write_json,
 )
+from src.conformal import (
+    STATED_BUCKETS,
+    calibrate,
+    measure_coverage,
+    typical_values,
+)
 from src.evaluate import baseline_metrics, check_thresholds, compute_metrics
 from src.preprocess import build_preprocessor, select_features
+from src.sufficiency import load_ranking
 
 MODEL_REGISTRY = {
     "random_forest": RandomForestRegressor,
@@ -79,15 +87,29 @@ def train(config_path: str) -> dict:
     version = data_version(data_path)
     summary = dataset_summary(df)
 
-    X_train, X_test, y_train, y_test = split_dataset(
+    X_train_full, X_test, y_train_full, y_test = split_dataset(
         df,
         test_size=config.training["test_size"],
         random_state=config.training["random_state"],
     )
 
     feature_subset = config.data.get("features")
-    X_train = select_features(X_train, feature_subset)
+    X_train_full = select_features(X_train_full, feature_subset)
     X_test = select_features(X_test, feature_subset)
+
+    # Hold a calibration set out of training. The conformal interval is only
+    # valid if the model never saw the points used to measure its error, and
+    # the model that is served has to be this one. Costs 0.012 grade points of
+    # MAE, measured over twelve splits, which is a price worth paying for an
+    # interval that means something.
+    from sklearn.model_selection import train_test_split
+
+    X_train, X_cal, y_train, y_cal = train_test_split(
+        X_train_full,
+        y_train_full,
+        test_size=config.training.get("calibration_size", 0.25),
+        random_state=config.training["random_state"],
+    )
 
     preprocessor = build_preprocessor(
         X_train,
@@ -118,6 +140,39 @@ def train(config_path: str) -> dict:
         mlflow.log_param("feature_set", "all" if feature_subset is None else "subset")
         mlflow.log_param("n_features_in", X_train.shape[1])
         mlflow.log_param("config_file", config_path)
+        mlflow.log_param("n_train", len(X_train))
+        mlflow.log_param("n_calibration", len(X_cal))
+        mlflow.log_param("n_test", len(X_test))
+
+        # Calibrate the interval against this exact fitted pipeline, under the
+        # masking the application actually produces: a user states a handful of
+        # features and the rest are filled with typical values.
+        typical = typical_values(X_train)
+        ranking = load_ranking()
+        conformal = calibrate(
+            pipeline, X_cal, y_cal, typical,
+            ranking=ranking,
+            alpha=config.training.get("conformal_alpha", 0.1),
+            seed=config.training["random_state"],
+        )
+        conformal["coverage_on_test"] = measure_coverage(
+            pipeline, X_test, y_test, typical,
+            conformal["radius_by_stated"], ranking=ranking,
+        )
+        conformal["typical_values"] = {
+            name: (float(value) if isinstance(value, (int, float)) else str(value))
+            for name, value in typical.items()
+        }
+
+        for bucket in STATED_BUCKETS:
+            mlflow.log_metric(
+                f"conformal_radius_at_{bucket}",
+                conformal["radius_by_stated"][str(bucket)],
+            )
+            mlflow.log_metric(
+                f"conformal_coverage_at_{bucket}",
+                conformal["coverage_on_test"][str(bucket)]["coverage"],
+            )
 
         mlflow.log_metrics(metrics)
         mlflow.log_metrics({f"baseline_{k}": v for k, v in baseline.items()})
@@ -129,6 +184,13 @@ def train(config_path: str) -> dict:
             pipeline, name="model", skops_trusted_types=SKOPS_TRUSTED_TYPES
         )
 
+        # The radii travel with the model, because they describe this fitted
+        # pipeline and nothing else.
+        conformal_path = Path("conformal.json")
+        conformal_path.write_text(json.dumps(conformal, indent=2))
+        mlflow.log_artifact(str(conformal_path))
+        conformal_path.unlink()
+
         passed, failures = check_thresholds(metrics, config.thresholds)
         mlflow.set_tag("threshold_check", "pass" if passed else "fail")
 
@@ -137,8 +199,11 @@ def train(config_path: str) -> dict:
     model_dir = Path(config.training.get("model_dir", "models"))
     model_dir.mkdir(parents=True, exist_ok=True)
 
+    write_json(conformal, model_dir / "conformal.json")
+
     report = {
         "run_id": run_id,
+        "conformal": conformal,
         "run_name": config.run_name,
         "config": config_path,
         "data_version": version,
@@ -155,13 +220,22 @@ def train(config_path: str) -> dict:
     print(f"RUN: {config.run_name}  ({config.model['type']})")
     print("=" * 64)
     print(f"data      {data_path}  [{version}]")
-    print(f"rows      {summary['rows']}, train/test "
-          f"{len(X_train)}/{len(X_test)}, pass rate {summary['pass_rate']:.1%}")
+    print(f"rows      {summary['rows']}, train/calibrate/test "
+          f"{len(X_train)}/{len(X_cal)}/{len(X_test)}, "
+          f"pass rate {summary['pass_rate']:.1%}")
     print(f"features  {X_train.shape[1]} in")
     print("-" * 64)
     print(f"{'metric':<18}{'model':>10}{'baseline':>12}")
     for name in ("mae", "rmse", "r2", "pass_accuracy"):
         print(f"{name:<18}{metrics[name]:>10.4f}{baseline[name]:>12.4f}")
+    print("-" * 64)
+    print(f"{int(conformal['target_coverage'] * 100)}% conformal interval, "
+          f"by features stated")
+    print(f"{'stated':<10}{'radius':>10}{'width':>10}{'coverage':>12}")
+    for bucket in STATED_BUCKETS:
+        entry = conformal["coverage_on_test"][str(bucket)]
+        print(f"{bucket:<10}{entry['radius']:>10.2f}"
+              f"{entry['mean_width']:>10.2f}{entry['coverage']:>11.1%}")
     print("-" * 64)
 
     if not passed:

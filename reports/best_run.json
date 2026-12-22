@@ -1,11 +1,11 @@
 {
-  "run_id": "516198abb6cd405ebc5edea9a441d650",
+  "run_id": "49a4e71fd9a54c24b88cf6bd0acafd07",
   "run_name": "baseline_random_forest",
   "model_type": "random_forest",
   "ranking_metric": "mae",
-  "ranking_metric_value": 1.8527,
-  "baseline_mae": 2.3414,
+  "ranking_metric_value": 1.8889,
+  "baseline_mae": 2.3348,
   "threshold_check": "pass",
   "data_version": "dvc:ba89713bca6770b05718e8e60cb97436",
-  "model_uri": "runs:/516198abb6cd405ebc5edea9a441d650/model"
+  "model_uri": "runs:/49a4e71fd9a54c24b88cf6bd0acafd07/model"
 }

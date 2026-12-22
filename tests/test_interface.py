@@ -183,9 +183,9 @@ def test_a_sufficient_description_still_predicts(monkeypatch):
         def predict(self, parse):
             return {
                 "prediction": 8.9, "uncertainty": 1.97,
-                "interval_radius": 3.44, "interval_coverage": 0.9,
-                "interval_coverage_measured": 0.895,
-                "low": 5.5, "high": 12.3, "drivers": [], "rejected": {},
+                "interval_radius": 3.64, "interval_coverage": 0.9,
+                "interval_coverage_measured": 0.9, "interval_bucket": 3,
+                "low": 5.3, "high": 12.5, "drivers": [], "rejected": {},
                 "stated": parse.provided, "imputed": parse.missing,
                 "n_stated": len(parse.provided), "n_features": 30,
                 "model_name": "stub", "pass_mark": 10, "cohort_mean": 11.91,
@@ -212,9 +212,9 @@ def test_the_interval_is_labelled_as_a_conformal_prediction_interval(monkeypatch
 
     result = {
         "prediction": 8.9, "uncertainty": 1.97,
-        "interval_radius": 3.44, "interval_coverage": 0.9,
-        "interval_coverage_measured": 0.895,
-        "low": 5.5, "high": 12.3, "drivers": [], "rejected": {},
+        "interval_radius": 3.64, "interval_coverage": 0.9,
+        "interval_coverage_measured": 0.9, "interval_bucket": 3,
+        "low": 5.3, "high": 12.5, "drivers": [], "rejected": {},
         "stated": ["age"], "imputed": [], "n_stated": 1, "n_features": 30,
         "model_name": "baseline_random_forest", "pass_mark": 10,
         "cohort_mean": 11.91,

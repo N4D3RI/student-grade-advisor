@@ -114,6 +114,21 @@ def main() -> int:
             indent=2,
         )
     )
+    # The radii belong to one fitted pipeline, so the file the application
+    # reads has to come from the run it is serving. Copying the winner's
+    # artifact here is what keeps calibration and inference on the same model.
+    try:
+        import mlflow.artifacts
+
+        local = mlflow.artifacts.download_artifacts(
+            run_id=best["run_id"], artifact_path="conformal.json"
+        )
+        (output_dir / "conformal.json").write_text(Path(local).read_text())
+        print(f"copied the winning run's conformal radii to "
+              f"{output_dir}/conformal.json")
+    except Exception as error:  # noqa: BLE001
+        print(f"could not fetch conformal.json for the best run: {error}")
+
     (output_dir / "experiment_comparison.md").write_text(
         f"# Experiment comparison\n\n"
         f"Experiment `{config.mlflow['experiment_name']}`, {len(frame)} runs "

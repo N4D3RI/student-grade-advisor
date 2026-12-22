@@ -18,6 +18,10 @@ model:
 training:
   test_size: 0.2
   random_state: 18
+  # Share of the training data held out to calibrate the conformal interval.
+  # The served model never sees it, which is what makes the interval valid.
+  calibration_size: 0.25
+  conformal_alpha: 0.1
   numeric_impute: median
   scale_numeric: true
   model_dir: models

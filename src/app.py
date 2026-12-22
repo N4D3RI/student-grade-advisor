@@ -68,9 +68,14 @@ def format_details(result: dict) -> str:
         lines.insert(
             1,
             f"**{result['interval_coverage']:.0%} prediction interval** "
-            f"{result['low']:.1f} to {result['high']:.1f}, calibrated by split "
-            f"conformal prediction. Measured coverage "
-            f"{result['interval_coverage_measured']:.1%} across 20 resplits.",
+            f"{result['low']:.1f} to {result['high']:.1f}, from split conformal "
+            f"prediction calibrated on this same fitted model at "
+            f"{result['interval_bucket']} stated features"
+            + (
+                f". Measured coverage "
+                f"{result['interval_coverage_measured']:.1%} on held out students."
+                if result["interval_coverage_measured"] is not None else "."
+            ),
         )
 
     if result["drivers"]:

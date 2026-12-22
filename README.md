@@ -111,8 +111,9 @@ python -m src.compare_experiments
 # How much of the headline number is the model and how much is the split
 python -m src.split_sensitivity --splits 10
 
-# Calibrate the prediction interval and measure its coverage
-python -m src.conformal --config configs/config.yaml
+# Verify conformal coverage across 20 resplits, per stated-feature bucket.
+# The radii themselves are produced by training, not by this script.
+python -m src.conformal --config configs/config.yaml --seeds 20
 
 # Permutation importance, which decides what the app asks for when told too little
 python -m src.importance --config configs/config.yaml
@@ -161,13 +162,14 @@ tells you how many features that was.
 
 | feature | stated | typical | effect on the estimate |
 | --- | --- | --- | --- |
-| failures | 2 | 0 | **-1.31** grade points |
-| absences | 12 | 2 | -0.14 |
-| higher | no | yes | -0.13 |
-| studytime | 1 | 2 | -0.01 |
+| failures | 2 | 0 | **-0.60** grade points |
+| absences | 12 | 2 | -0.26 |
+| higher | no | yes | -0.18 |
+| studytime | 1 | 2 | -0.04 |
 
-Predicted final grade **8.9 out of 20**, typical range 6.9 to 10.9, from 5 of 30
-features stated.
+Predicted final grade **9.0 out of 20**, 90 percent prediction interval 5.4 to
+12.7, from 5 of 30 features stated. State fewer and the interval widens, because
+the radius is calibrated per stated-feature bucket.
 
 Ask it something outside its scope and it says so rather than building a
 prediction entirely out of typical values. The demo above shows both paths.
@@ -223,17 +225,40 @@ substitutes the typical value, predicts again, and reports the shift. That is
 this model's real sensitivity to that value for this student, not a global
 importance score and not the language model's opinion.
 
-**The interval has a guarantee.** The band around the estimate is a
-90% **split conformal prediction interval**, not the mean
-absolute error wearing a disguise. A calibration split the model never trains
-on supplies absolute residuals, the conformal quantile of those residuals is
-the radius, and the result covers the true grade at the stated rate under
-exchangeability. Radius 3.44 grade points, measured coverage
-**89.5%** across 20 resplits
-(range 79.2% to 95.4%).
-An earlier version reported prediction plus or minus MAE and called it a
-"typical range", which was wrong: an average error carries no probability of
-containing anything.
+**The interval has a guarantee, and it is calibrated on the model that is
+actually served.** The band is a 90 percent **split conformal prediction
+interval**. `src/train.py` holds 130 students out of training, fits the
+pipeline on the remaining 389, and measures that pipeline's absolute residuals
+on the held out set. The conformal quantile of those residuals is the radius.
+Model and radii are logged together, and `src/compare_experiments.py` copies
+the winning run's radii into `reports/conformal.json`, so the application can
+only ever serve a model beside the numbers measured against it.
+
+**The radius depends on how much the user stated.** A row that is nine tenths
+imputed is more uncertain than a complete one, so calibration simulates that
+masking: calibration rows are reduced to k stated features, the rest filled
+with the typical values from the training split, and a radius is measured per
+bucket. Which features get "stated" is drawn with weight decaying by
+permutation importance rank, because the application asks for informative
+features and real users do not volunteer the ones the model ignores.
+
+| features stated | radius | interval width | coverage over 20 resplits |
+| --- | --- | --- | --- |
+| 3 | 4.22 | 8.44 | 90.4% |
+| 5 | 3.68 | 7.37 | 89.8% |
+| 8 | 3.64 | 7.29 | 90.0% |
+| 12 | 3.55 | 7.10 | 89.4% |
+| 20 | 3.35 | 6.71 | 89.4% |
+| 30 | 3.44 | 6.87 | 89.5% |
+
+Coverage sits between 89.4% and
+90.4% in every bucket against a 90
+percent target, with no assumption about the error distribution and none about
+the model. Reproduce with `python -m src.conformal --seeds 20`.
+
+Holding a calibration set out of training costs **0.012 grade points of MAE**,
+measured over twelve splits. That is the whole price of an interval that means
+something.
 
 **Too little input gets a question, not an answer.** Predicting from one stated
 feature means imputing twenty nine and presenting the result as though it were
@@ -268,12 +293,15 @@ file store is deprecated in 3.x.
 
 | run | model | MAE | RMSE | R² | pass acc | gate |
 | --- | --- | --- | --- | --- | --- | --- |
-| **baseline_random_forest** | random forest | **1.853** | 2.482 | **0.361** | 0.869 | pass |
-| ridge_regression | ridge | 1.870 | 2.602 | 0.298 | 0.862 | pass |
-| gradient_boosting_shallow | gradient boosting | 1.962 | 2.563 | 0.318 | 0.823 | pass |
-| counselor_lite_subset | random forest, 14 features | 2.024 | 2.614 | 0.291 | 0.831 | pass |
-| neural_network_small | MLP 64/32 | 2.056 | 2.733 | 0.225 | 0.823 | pass |
-| *predict the mean* | *baseline* | *2.341* | *3.107* | *-0.001* | *0.869* | |
+| **baseline_random_forest** | random forest | **1.889** | 2.546 | **0.327** | 0.854 | pass |
+| ridge_regression | ridge | 1.980 | 2.685 | 0.252 | 0.823 | pass |
+| gradient_boosting_shallow | gradient boosting | 2.048 | 2.723 | 0.231 | 0.846 | pass |
+| counselor_lite_subset | random forest, 14 features | 2.052 | 2.688 | 0.250 | 0.823 | pass |
+| neural_network_small | MLP 64/32 | 2.073 | 2.750 | 0.215 | 0.831 | pass |
+| *predict the mean* | *baseline* | *2.335* | *3.105* | *-0.000* | *0.869* | |
+
+Every model trains on 389 students, calibrates its interval on a held out 130,
+and is measured on a further 130 it has never seen in any capacity.
 
 Reproduce with `python -m src.compare_experiments`, which queries MLflow through
 `mlflow.search_runs()` and writes `reports/experiment_comparison.{csv,md}` and
@@ -289,17 +317,19 @@ it sounds.
 ### Three findings
 
 **The headline number is partly the split.** A 20 percent test set is 130
-students. Across ten random splits, MAE ranges 1.73 to 2.25 and **R² ranges
-0.206 to 0.418**. The 0.361 above comes from seed 18, which is one of the
-luckier splits. Quoting it alone would be quoting the best available draw, so
-`src/split_sensitivity.py` exists and the range is what should be believed.
+students. Across ten random splits, MAE ranges 1.70 to 2.28 and
+**R² ranges 0.217 to 0.378**, mean 0.269. The 0.327 in the table
+above is one draw. Quoting it alone would be quoting a single split, so
+`src/split_sensitivity.py` exists and the range is what should be believed. It
+uses the same three way split the served model does, so it describes the model
+that ships rather than a better resourced one.
 
 **The model cannot beat a coin on the pass or fail call.** 10 of 10 splits beat
-the baseline on MAE, 4 of 10 on pass accuracy. This is the finding that set the
+the baseline on MAE, 3 of 10 on pass accuracy. This is the finding that set the
 product constraint described at the top, and it only surfaced because
 `pass_accuracy` was logged as a fourth metric nobody asked for.
 
-**Ridge is within 0.02 MAE of a 400 tree forest.** A linear model on 58 encoded
+**Ridge is within 0.1 MAE of a 400 tree forest.** A linear model on 58 encoded
 features nearly matches the ensemble, which is what a genuinely weak signal
 looks like. The strongest single correlation with the target is `failures` at
 about -0.39 and nothing else clears 0.25. A model reporting R² of 0.9 on this
@@ -336,7 +366,7 @@ code.
 
 ### Testing
 
-**61 tests, under 10 seconds, all passing.** Run on every push by
+**65 tests, under 10 seconds, all passing.** Run on every push by
 `.github/workflows/ci.yml`, which also rebuilds the dataset, checks its hash
 against the tracked version, retrains, and fails the build if the model misses
 the thresholds in `configs/config.yaml`.
@@ -358,11 +388,14 @@ the thresholds in `configs/config.yaml`.
   that the response never claims a pass or fail. The language model and the
   trained model are both stubbed, so the suite needs no 3GB download and no
   MLflow database.
-- **13 gate and interval tests.** That one stated feature is never enough, that
+- **17 gate and interval tests.** That one stated feature is never enough, that
   features the model ignores do not count toward the threshold, that the
   clarifying message names what is missing and contains no prediction, and that
   the conformal radius satisfies its coverage guarantee including the finite
-  sample correction.
+  sample correction. Four more pin the second round of fixes: that the radius
+  widens as the user states less, that the lookup rounds down to a calibrated
+  bucket rather than up, that masking keeps exactly k stated values, and that
+  the calibration set is disjoint from the training set.
 
 ---
 
@@ -401,11 +434,11 @@ The verification gate came out of accepting that prompting had hit its limit.
 2. **A held out validation set for threshold tuning.** Right now the thresholds
    in `configs/config.yaml` were set by looking at test results, which is a mild
    form of the leakage this project is otherwise careful about.
-3. **An adaptive interval.** The conformal interval is the same width for every
-   student, because the score function is the plain absolute residual.
-   Normalizing by an estimate of local difficulty would give confident
-   predictions narrower bands and uncertain ones wider, which is more useful to
-   a counsellor than one band for everyone.
+3. **An interval that adapts to the student, not just to how much was said.**
+   The radius now varies with the number of stated features, but within a
+   bucket it is the same for everyone, because the score function is the plain
+   absolute residual. Normalizing by an estimate of local difficulty would give
+   confident predictions narrower bands and uncertain ones wider.
 4. **Multi turn clarification.** The gate asks for missing features once. A
    real conversation would accept the answer, re-check, and ask again until it
    had enough, rather than requiring the user to restate everything in a single
@@ -425,6 +458,19 @@ The first submission was returned with four issues, all fair, all fixed:
 Two suggestions were worth taking as well: GitHub Actions now runs the tests
 and reproduces the pipeline on every push, and the LLM extraction is scored
 against 30 labelled queries rather than described in prose.
+
+A second review caught two more, both about the gap between how the interval
+was calibrated and how the model is served:
+
+| issue | fix |
+| --- | --- |
+| The interval was calibrated on a model fitted to 389 rows while the app served a different model fitted to 519, calibration set included | Calibration moved inside `src/train.py`. The served pipeline is the calibrated pipeline, and its radii are logged with it and copied to `reports/conformal.json` by the comparison script |
+| The interval was calibrated on complete rows while the app predicts from as few as three stated features | Radii are calibrated per stated-feature bucket, by simulating that masking on the calibration set. The radius runs from 4.22 at three stated features down to 3.44 at thirty |
+
+The second one had a quieter companion: the typical values used to fill unstated
+features were computed from the whole dataset, so test rows influenced what the
+application imputed. They now come from the training split and travel with the
+model.
 
 ---
 
@@ -448,7 +494,7 @@ src/
   split_sensitivity.py   Variance across random splits
   schema.py              Feature schema: prompt, validation and tests in one place
   sufficiency.py         Decides whether enough was said to be worth predicting
-  conformal.py           Split conformal prediction intervals
+  conformal.py           Split conformal intervals, masked calibration, coverage
   importance.py          Permutation importance, ranks what to ask for
   eval_extraction.py     Scores the LLM feature extraction
   llm.py                 Extraction, explanation, verification gate

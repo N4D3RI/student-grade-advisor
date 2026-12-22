@@ -860,3 +860,170 @@ Four review issues fixed, two suggestions taken, **61 tests** passing,
 GitHub Actions running the pipeline on every push, and a demo re-recorded
 against the fixed application showing the clarifying question and the
 calibrated interval.
+
+# Part 10: The second review, and why both points were about the same gap
+
+> **A note on the numbers in Parts 1 to 7.** Those were measured before this
+> change, when every model trained on all 519 training rows. From here on the
+> served model trains on 389 and calibrates on a held out 130, so MAE moves
+> from 1.853 to 1.889 and R2 from 0.361 to 0.327. The earlier figures are left
+> as they were recorded rather than quietly rewritten, because the point of
+> these notes is the sequence of decisions, not a tidy final state. The README
+> carries the current numbers.
+
+
+Two issues came back, and they look like separate nitpicks until you notice
+they are the same mistake twice: **the thing I calibrated was not the thing I
+served.**
+
+## 1. Calibrating one model and serving another
+
+> "The prediction interval is calibrated using a model trained on 389
+> observations, whereas the application uses a different model trained on 519
+> observations, including the calibration set."
+
+Exactly right, and it is worth being clear about how bad it is, because it is
+worse than it first sounds.
+
+`src/conformal.py` fitted its own throwaway model on a 389 row fit split, took
+residuals on the held out 130, and derived a radius. Meanwhile `src/train.py`
+trained the production model on all 519 and logged that one, and the app loaded
+it. So:
+
+**The residuals described a model nobody runs.** Two different fits, different
+trees, different errors. The radius was measured against a stranger.
+
+**And the served model had already seen the calibration points.** Those 130
+rows were in its 519. Had I calibrated the served model on them, its residuals
+there would have been optimistically small, because a random forest fits its
+training data far better than new data. The interval would have been too narrow
+and the coverage claim false.
+
+Conformal prediction has one requirement: **the calibration residuals must come
+from the same fitted model, on data it has never seen.** I had broken both
+halves.
+
+### The fix, and what it costs
+
+Calibration moved inside `src/train.py`. Each run now splits three ways:
+
+```
+649 students -> 389 fit / 130 calibrate / 130 test
+```
+
+Fit on 389, calibrate on 130, measure on a further 130. Model and radii are
+logged to the same MLflow run, and `compare_experiments` copies the winning
+run's `conformal.json` into `reports/`. The application cannot now load a model
+without the numbers measured against that exact model.
+
+**Before writing any of it I measured what holding a calibration set out
+costs**, because if it were expensive the right answer would be CV+ or
+jackknife+ instead, which recover the data at the cost of complexity:
+
+```
+mean MAE trained on 519: 1.9804
+mean MAE trained on 389: 1.9926
+cost: 0.0122 grade points, over twelve splits
+```
+
+A hundredth of a grade point. There was no case for anything cleverer.
+
+**Worth internalizing: measure the cost of the correct approach before
+reaching for the clever one that avoids the cost.** I nearly reached for CV+
+on instinct.
+
+## 2. Calibrating on complete rows and serving masked ones
+
+> "The prediction interval is calibrated using all 30 features, while the
+> application allows predictions based on as few as three features."
+
+This is the subtler one and I think the better catch. The sufficiency gate I
+added in the previous round *created* this problem: by letting users state as
+few as three features and imputing twenty seven, I made the serving
+distribution different from the calibration distribution.
+
+A row that is nine tenths typical values is **more uncertain** than a complete
+one. One radius for both is wrong in both directions at once: too narrow for
+the sparse case, too wide for the complete one.
+
+### Calibrating under the masking the app actually produces
+
+For each bucket k in 3, 5, 8, 12, 20, 30, every calibration row is reduced to k
+stated features, the rest filled with the training split's typical values,
+exactly as `GradePredictor.build_row` does at serving time. Residuals are
+collected per bucket and a radius derived for each.
+
+Measured over 20 resplits, against a 90 percent target:
+
+| stated | radius | coverage |
+| --- | --- | --- |
+| 3 | 4.54 | 90.4% |
+| 5 | 4.32 | 89.8% |
+| 8 | 4.21 | 90.0% |
+| 12 | 4.09 | 89.4% |
+| 20 | 4.01 | 89.4% |
+| 30 | 4.08 | 89.5% |
+
+**Coverage holds in every bucket and the radius widens as the user says less**,
+which is the behaviour you want and which a single radius cannot express.
+
+### One judgement call worth defending
+
+Which features count as "stated" in the simulation is not obvious. Drawing
+uniformly at random would be simplest, and wrong: the application *asks* for
+the features that move the model most, so real stated sets skew informative.
+Simulating users who volunteer `nursery` and `famsize` would overstate
+uncertainty at every bucket.
+
+So the draw is weighted, with weight decaying by permutation importance rank
+and a small floor for unranked features, since a user can always mention
+something nobody asked for:
+
+```python
+weights = [1.0 / (rank[name] + 1) if name in rank else 0.05 for name in columns]
+```
+
+This is a modelling assumption, it is documented, and the alternative is
+defensible too. Pretending there was no choice would be the dishonest option.
+
+### A performance detail that mattered
+
+The first version of the masking looped over rows in Python. Twenty seeds times
+six buckets times 260 rows times eight draws is about 250,000 row masks, and it
+was still running after six minutes. The Gumbel top-k trick does weighted
+sampling without replacement for the whole frame at once:
+
+```python
+keys = np.log(weights)[None, :] + rng.gumbel(size=(n_rows, n_cols))
+kept = np.argpartition(-keys, kth=k - 1, axis=1)[:, :k]
+```
+
+Twenty seeds now take under three minutes. Worth knowing: **perturbing log
+weights with Gumbel noise and taking the top k is exactly equivalent to k
+successive weighted draws**, and it vectorizes.
+
+## The quieter bug the second point uncovered
+
+Chasing the masking, I found that `typical_row` computed the imputation values
+from the **whole dataset**, test rows included. Not a large leak, medians and
+modes over 649 rows, but the application was imputing with values that had seen
+the test set.
+
+They now come from the training split and are saved inside the run's
+`conformal.json`, so the imputation values, the radii and the model all travel
+together as one artifact. Nobody flagged this one.
+
+**The pattern across both rounds of review: every finding was a gap between how
+something was measured and how it is used.** Leakage in round one was features
+that exist at training time and not at prediction time. Both findings here were
+a model calibrated under conditions it is never served under. Same question in
+three costumes: *is the thing you measured the thing you ship?*
+
+---
+
+## Where this stands
+
+Second review addressed, **65 tests** passing, conformal coverage holding
+between 89.4 and 90.4 percent across six stated-feature buckets and twenty
+resplits, and the served model is the calibrated model by construction rather
+than by coincidence.

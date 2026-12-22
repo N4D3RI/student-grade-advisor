@@ -18,6 +18,7 @@ from pathlib import Path
 import mlflow
 import pandas as pd
 
+from src.conformal import radius_for
 from src.config import load_config
 from src.data import load_dataset
 from src.preprocess import PASS_MARK, TARGET, split_features_target
@@ -35,11 +36,12 @@ GRADE_MIN, GRADE_MAX = 0.0, 20.0
 
 
 def typical_row(df: pd.DataFrame) -> pd.Series:
-    """The value a typical student has for every feature.
+    """Fallback typical values, used only when the run did not record its own.
 
-    Median for numerics, mode for categoricals. This is what fills the gaps
-    when a user states six things out of thirty, and it is also the reference
-    point the driver counterfactuals substitute in.
+    The values the application actually imputes come from the training split of
+    the served model, saved alongside its conformal radii. Deriving them from
+    the whole dataset, as this does, lets test rows influence what gets
+    imputed, which is why it is a fallback rather than the path.
     """
     X, _ = split_features_target(df)
     values = {}
@@ -58,7 +60,7 @@ class GradePredictor:
     def __init__(self, config_path: str = "configs/config.yaml"):
         config = load_config(config_path)
         self.df = load_dataset(config.data["path"])
-        self.typical = typical_row(self.df)
+        self.typical = typical_row(self.df)  # replaced below when the run has its own
 
         if not BEST_RUN_PATH.exists():
             raise FileNotFoundError(
@@ -96,9 +98,16 @@ class GradePredictor:
         # used the MAE above as a radius and called the result a "typical
         # range". That was wrong: an average error is not an interval and
         # carries no probability of containing the true value.
+        # The radii and the typical values both belong to the fitted pipeline
+        # above: they were measured against it, on a calibration set it never
+        # trained on. Loading them from anywhere else would be calibrating one
+        # model and serving another, which is exactly the bug this replaced.
         self.conformal = None
         if CONFORMAL_PATH.exists():
             self.conformal = json.loads(CONFORMAL_PATH.read_text())
+            recorded = self.conformal.get("typical_values")
+            if recorded:
+                self.typical = pd.Series(recorded)[list(self.typical.index)]
 
     def build_row(self, features: dict) -> pd.DataFrame:
         """One row: stated values where given, typical values everywhere else."""
@@ -178,20 +187,28 @@ class GradePredictor:
         """Everything the interface and the explanation prompt need."""
         prediction = self.raw_predict(parse.features)
 
+        n_stated = len(parse.provided)
         if self.conformal:
-            radius = self.conformal["radius"]
+            radius, bucket = radius_for(
+                self.conformal["radius_by_stated"], n_stated,
+                tuple(self.conformal["buckets"]),
+            )
             coverage = self.conformal["target_coverage"]
+            measured = (
+                self.conformal.get("coverage_on_test", {})
+                .get(str(bucket), {})
+                .get("coverage")
+            )
         else:
-            radius, coverage = None, None
+            radius = coverage = measured = bucket = None
 
         return {
             "prediction": round(prediction, 2),
             "uncertainty": round(self.uncertainty, 2),
             "interval_radius": radius,
             "interval_coverage": coverage,
-            "interval_coverage_measured": (
-                self.conformal["coverage_over_seeds_mean"] if self.conformal else None
-            ),
+            "interval_coverage_measured": measured,
+            "interval_bucket": bucket,
             "low": round(max(GRADE_MIN, prediction - radius), 1) if radius else None,
             "high": round(min(GRADE_MAX, prediction + radius), 1) if radius else None,
             "pass_mark": PASS_MARK,

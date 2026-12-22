@@ -48,8 +48,16 @@ def main() -> int:
 
     rows = []
     for seed in range(args.splits):
-        X_train, X_test, y_train, y_test = train_test_split(
+        X_train_full, X_test, y_train_full, y_test = train_test_split(
             X, y, test_size=config.training["test_size"], random_state=seed
+        )
+        # Same three way split the served model uses. Measuring a model fitted
+        # on more data than the one that ships would describe something nobody
+        # runs, which is the mistake the second review caught elsewhere.
+        X_train, _, y_train, _ = train_test_split(
+            X_train_full, y_train_full,
+            test_size=config.training.get("calibration_size", 0.25),
+            random_state=seed,
         )
         pipeline = Pipeline(
             [
