@@ -29,10 +29,12 @@ COPY . .
 # scripts/prepare_dataset.py downloads from the UCI archive and regenerates the
 # file byte for byte, verified against the md5 in data/raw/students.csv.dvc, so
 # the image trains on exactly the tracked data version.
+#
+# The conformal radii are produced by the training step itself and copied to
+# reports/ by the comparison step, so there is no separate calibration command.
 RUN python scripts/prepare_dataset.py \
     && python -m src.train --config configs/config.yaml \
     && python -m src.compare_experiments \
-    && python -m src.conformal --config configs/config.yaml --repeats 5 \
     && python -m src.importance --config configs/config.yaml --repeats 5
 
 EXPOSE 7860

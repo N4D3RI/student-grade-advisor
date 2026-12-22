@@ -66,8 +66,11 @@ jobs:
       - name: Rank the experiments
         run: python -m src.compare_experiments
 
-      - name: Calibrate the prediction interval and check its coverage
-        run: python -m src.conformal --config configs/config.yaml --repeats 5
+      - name: Verify conformal coverage across resplits
+        # Calibration itself happens inside training, against the fitted
+        # pipeline that gets logged. This step re-measures coverage on fresh
+        # splits, so a change that quietly breaks the guarantee fails the build.
+        run: python -m src.conformal --config configs/config.yaml --seeds 5
 
       - name: Recompute permutation importance
         run: python -m src.importance --config configs/config.yaml --repeats 5
