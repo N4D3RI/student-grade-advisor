@@ -1,10 +1,14 @@
 # Early term student grade advisor
 
+[![ML pipeline](https://github.com/N4D3RI/student-grade-advisor/actions/workflows/ci.yml/badge.svg)](https://github.com/N4D3RI/student-grade-advisor/actions/workflows/ci.yml)
+
 An end to end ML system that estimates a secondary school student's final grade
 from background and behaviour alone, and lets a counsellor ask for that estimate
 in plain English.
 
-TripleTen AI and Machine Learning capstone.
+TripleTen AI and Machine Learning capstone. The reasoning behind every design
+decision, including the three rounds of review that shaped it, is written up in
+**[BUILD_NOTES.md](BUILD_NOTES.md)**.
 
 ![Demo](demo/demo.gif)
 
@@ -382,13 +386,13 @@ the thresholds in `configs/config.yaml`.
   to 20 grade scale. The model beats predicting the mean. The pipeline imputes
   rather than raising on incomplete rows. The threshold gate accepts and rejects
   in both directions.
-- **22 interface tests.** Schema coercion, JSON salvage, the verification gate,
+- **22 interface tests** (`test_interface.py`). Schema coercion, JSON salvage, the verification gate,
   the refusal paths, the insufficient input path, an assertion that the
   interval is labelled as conformal rather than "typical", and an assertion
   that the response never claims a pass or fail. The language model and the
   trained model are both stubbed, so the suite needs no 3GB download and no
   MLflow database.
-- **17 gate and interval tests.** That one stated feature is never enough, that
+- **17 gate and interval tests** (`test_sufficiency.py`, `test_conformal.py`). That one stated feature is never enough, that
   features the model ignores do not count toward the threshold, that the
   clarifying message names what is missing and contains no prediction, and that
   the conformal radius satisfies its coverage guarantee including the finite
@@ -477,31 +481,40 @@ model.
 ## Repository layout
 
 ```
+.github/workflows/  CI: tests, then a full pipeline reproduction
 configs/            YAML configs: one default plus four experiments
 data/               DVC tracked. Not in Git; the .dvc pointer is
-eval/               30 labelled queries for scoring feature extraction
 demo/               Screen recording of the application, GIF and MP4
+eval/               30 labelled queries for scoring feature extraction
 notebooks/          EDA: the leakage measurement and the split sensitivity
-reports/            Experiment comparison and split sensitivity output
+reports/            Generated: experiment ranking, coverage, importance, eval
 scripts/            One time dataset preparation
 src/
   config.py              Config loading and validation
   data.py                Loading, splitting, data versioning, leakage guard
   preprocess.py          Imputation, encoding, the fitted ColumnTransformer
   evaluate.py            Metrics, baseline, threshold gating
-  train.py               Training entry point with MLflow
-  compare_experiments.py mlflow.search_runs() ranking
-  split_sensitivity.py   Variance across random splits
   schema.py              Feature schema: prompt, validation and tests in one place
-  sufficiency.py         Decides whether enough was said to be worth predicting
+  train.py               Training, MLflow logging, conformal calibration
+  compare_experiments.py mlflow.search_runs() ranking
   conformal.py           Split conformal intervals, masked calibration, coverage
   importance.py          Permutation importance, ranks what to ask for
-  eval_extraction.py     Scores the LLM feature extraction
+  split_sensitivity.py   Variance across random splits
+  sufficiency.py         Decides whether enough was said to be worth predicting
   llm.py                 Extraction, explanation, verification gate
   predict.py             Model loading, imputation, driver counterfactuals
   app.py                 Gradio interface
-tests/              45 tests across preprocessing, data, model and interface
-BUILD_NOTES.md      How this was built and why each decision went the way it did
+  eval_extraction.py     Scores the LLM feature extraction
+tests/
+  test_preprocess.py       14 unit tests
+  test_data_validation.py   7 dataset tests, including the leakage guard
+  test_model.py             5 model tests
+  test_interface.py        22 interface tests, model and LLM stubbed
+  test_sufficiency.py       9 tests for the insufficient input gate
+  test_conformal.py         8 tests for the prediction interval
+BUILD_NOTES.md      How this was built, and what three rounds of review caught
+Dockerfile          Builds data, trains, and serves the app
+.env.example        Optional settings. No credentials are required
 ```
 
 ---
