@@ -10,7 +10,7 @@ moved that prediction, and the LLM phrases the result.
 The one rule the interface enforces above everything: it reports a predicted
 grade and its drivers, and never a pass or fail verdict. Across ten random
 splits the model beats predicting the mean on grade point error 10 times out of
-10, and on the pass or fail call only 4 times out of 10. Shipping a verdict
+10, and on the pass or fail call only 3 times out of 10. Shipping a verdict
 would dress a majority class guess up as a prediction.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ import gradio as gr
 
 from src.llm import ask_clarifying, explain_prediction, parse_features
 from src.predict import GradePredictor
-from src.schema import FEATURE_NAMES, FEATURES_BY_NAME
+from src.schema import FEATURES_BY_NAME
 from src.sufficiency import check as check_sufficiency
 from src.sufficiency import clarifying_message
 

@@ -6,12 +6,9 @@ about that student. The interval tests live in test_conformal.py.
 """
 from __future__ import annotations
 
-import pytest
-
 from src.sufficiency import (
     CORE_COUNT,
     MIN_STATED,
-    Sufficiency,
     check,
     clarifying_message,
 )

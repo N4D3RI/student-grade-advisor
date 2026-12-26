@@ -18,8 +18,8 @@ from pathlib import Path
 import mlflow
 import pandas as pd
 
-from src.conformal import radius_for
 from src.config import load_config
+from src.conformal import radius_for
 from src.data import load_dataset
 from src.preprocess import PASS_MARK, TARGET, split_features_target
 from src.schema import (

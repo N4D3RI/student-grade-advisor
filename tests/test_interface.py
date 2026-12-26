@@ -10,15 +10,12 @@ That split is deliberate. The parts worth testing are the deterministic ones.
 """
 from __future__ import annotations
 
-import pytest
-
 from src.llm import (
     extract_json,
     template_explanation,
     verify_explanation,
 )
 from src.schema import coerce_value, describe_value, validate
-
 
 # --- parsing the model's output -------------------------------------------
 

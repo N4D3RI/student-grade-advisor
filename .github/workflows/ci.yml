@@ -18,6 +18,9 @@ jobs:
           python-version: "3.13"
           cache: pip
 
+      - name: Lint
+        run: pipx run ruff check .
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -91,3 +94,23 @@ jobs:
             models/last_run.json
             reports/
           if-no-files-found: ignore
+
+  docker:
+    name: Build the image
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build, which also trains the model
+        run: docker build -t student-grade-advisor .
+
+      - name: Start it and wait for the page
+        run: |
+          docker run -d --name app -p 7860:7860 student-grade-advisor
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:7860/ > /dev/null && exit 0
+            sleep 4
+          done
+          docker logs app
+          exit 1

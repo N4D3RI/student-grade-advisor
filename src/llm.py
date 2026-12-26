@@ -192,7 +192,7 @@ def verify_explanation(text: str, allowed: list[float], tolerance: float = 0.06)
     checked. Anything not within tolerance of a supplied figure is a problem,
     and a response with problems is discarded rather than shown.
 
-    This is the same shape as the refusal gate in the Sprint 16 RAG project: it
+    This is the same shape as the refusal gate in tacoma-rag-assistant: it
     is cheaper to withhold a fluent answer than to correct a wrong one after a
     user has read it.
     """

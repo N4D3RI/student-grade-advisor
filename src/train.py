@@ -20,6 +20,12 @@ from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import Pipeline
 
 from src.config import load_config
+from src.conformal import (
+    STATED_BUCKETS,
+    calibrate,
+    measure_coverage,
+    typical_values,
+)
 from src.data import (
     FORBIDDEN_COLUMNS,
     data_version,
@@ -27,12 +33,6 @@ from src.data import (
     load_dataset,
     split_dataset,
     write_json,
-)
-from src.conformal import (
-    STATED_BUCKETS,
-    calibrate,
-    measure_coverage,
-    typical_values,
 )
 from src.evaluate import baseline_metrics, check_thresholds, compute_metrics
 from src.preprocess import build_preprocessor, select_features

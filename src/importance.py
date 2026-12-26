@@ -72,7 +72,8 @@ def compute(config_path: str, repeats: int = 20) -> dict:
                 "std": round(float(std), 4),
             }
             for name, mean, std in zip(
-                X_test.columns, result.importances_mean, result.importances_std
+                X_test.columns, result.importances_mean, result.importances_std,
+                strict=True,
             )
         ),
         key=lambda item: item["importance"],
