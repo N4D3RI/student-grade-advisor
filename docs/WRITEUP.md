@@ -10,7 +10,7 @@ TripleTen AI and Machine Learning capstone. The reasoning behind every design
 decision, including the three rounds of review that shaped it, is written up in
 **[BUILD_NOTES.md](BUILD_NOTES.md)**.
 
-![Demo](demo/demo.gif)
+![Demo](../demo/demo.gif)
 
 ---
 
@@ -29,7 +29,7 @@ of the stated values moved the estimate and by how much.
 **What it deliberately does not do.** It never tells you whether a student will
 pass. That is not modesty, it is a measurement: across ten random splits the
 model beats a predict the mean baseline on grade point error **10 times out of
-10**, and on the pass or fail call **only 4 times out of 10**. Since 84.6
+10**, and on the pass or fail call **only 3 times out of 10**. Since 84.6
 percent of students pass, "assume everyone passes" is already an 86 percent
 accurate classifier that this model cannot improve on. Shipping a verdict would
 dress a majority class guess up as a prediction. There is a test asserting the
@@ -47,7 +47,7 @@ of them decisions rather than cleaning:
 
 **It drops `G1` and `G2`.** These are the first and second period grades, and
 `G2` correlates with the final grade at **0.919**. Keeping them gives R² 0.89
-and MAE 0.80, against 0.36 and 1.85 without. That model would look excellent and
+and MAE 0.80, against 0.33 and 1.89 without. That model would look excellent and
 be worthless, because a counsellor who already has the second period grade does
 not need a prediction. Dropping them is what makes the product exist.
 
@@ -313,9 +313,9 @@ Reproduce with `python -m src.compare_experiments`, which queries MLflow through
 
 **Best model: `baseline_random_forest`.** It wins on the primary metric, MAE,
 and on R², and ties the best pass accuracy. MAE is primary rather than R²
-because it is denominated in grade points, so "off by 1.85 on a 0 to 20 scale"
+because it is denominated in grade points, so "off by 1.89 on a 0 to 20 scale"
 is a sentence a counsellor can act on. Every run is logged beside a predict the
-mean baseline of 2.341, because on a dataset this small that is a lower bar than
+mean baseline of 2.335, because on a dataset this small that is a lower bar than
 it sounds.
 
 ### Three findings
@@ -328,7 +328,7 @@ above is one draw. Quoting it alone would be quoting a single split, so
 uses the same three way split the served model does, so it describes the model
 that ships rather than a better resourced one.
 
-**The model cannot beat a coin on the pass or fail call.** 10 of 10 splits beat
+**The model cannot beat "everyone passes" on the pass or fail call.** 10 of 10 splits beat
 the baseline on MAE, 3 of 10 on pass accuracy. This is the finding that set the
 product constraint described at the top, and it only surfaced because
 `pass_accuracy` was logged as a fourth metric nobody asked for.
@@ -410,7 +410,7 @@ usually a product question in disguise*. Everyone knows not to train on the
 answer. What was not obvious until I asked when the prediction actually gets
 used is that the test is the same either way: any feature that would not exist
 at the moment of use is out, regardless of how much it helps. Dropping `G1` and
-`G2` cost 0.53 R² and is the only reason the thing is worth building.
+`G2` cost 0.56 R² and is the only reason the thing is worth building.
 
 Second: **a metric nobody asked for found the most important result.**
 `pass_accuracy` was added out of curiosity and it is what revealed that the

@@ -1,43 +1,10 @@
-# Capstone build notes
+# Build notes
 
 A running record of how this project was built and why each decision went the
 way it did, written so the process can be repeated rather than copied.
 
 Format follows the course notes: concept first, then the code, then the part
 that connects to something larger or that would have bitten us.
-
----
-
-# Part 0: Reading the rubric before touching data
-
-Before choosing anything, the point allocation:
-
-| category | points |
-| --- | --- |
-| LLM Interface | 30 |
-| Documentation and Structure | 20 |
-| Data and Model Quality | 20 |
-| Experiment Tracking | 15 |
-| Testing | 15 |
-
-**The model is worth 20. The natural language layer on top of it is worth 30.**
-The brief says outright that the model "can be simple."
-
-That inverts the normal way of picking a dataset. The question is not "what is
-interesting to model" but **"what can a human say out loud?"** The LLM has to
-turn a sentence into a feature vector, so features that no person knows about
-themselves make the interface theatre.
-
-That one observation eliminated three of the brief's own suggestions:
-
-- **Wine Quality.** Their example query is "I have a red wine with 7.4 acidity,
-  0.7 volatile acidity." Those are lab assay values. Nobody speaks them.
-- **CIFAR-10 and IMDB.** Both collapse the interface to one gesture, upload an
-  image or paste a review. There is nothing to parse, so the 8 points for
-  feature extraction have no work to do.
-
-**Lesson worth keeping: read the grading table before the dataset list.** The
-rubric tells you what the project actually is.
 
 ---
 
