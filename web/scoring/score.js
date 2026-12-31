@@ -28,6 +28,9 @@ export function validateRuleset(ruleset) {
   for (const key of ["floor", "spread", "absence", "absenceFrom", "failedClass", "failedClassMax"]) {
     if (!Number.isFinite(ruleset.settings.urgency?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
+  const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
+  if (!(share >= 0 && share <= 1)) fail("settings.oneClass.share must be from 0 to 1");
+  if (!Number.isFinite(maxNeeded)) fail("settings.oneClass.maxNeeded must be a number");
   if (ruleset.settings.urgency.floor <= 0) fail("settings.urgency.floor must be above 0");
   if (!Array.isArray(ruleset.rules) || ruleset.rules.length === 0) fail("rules are required");
 
@@ -101,6 +104,13 @@ function urgency({ margins, remaining, facts }, u) {
   return Number(total.toFixed(4));
 }
 
+/** Failing exactly one class, and as far as anyone can tell it can still be passed. */
+function failsOnePassable(read, { maxNeeded }) {
+  const { courses } = read.evidence.courses_failing;
+  // Letter marks give no average to work with, so they get the benefit of the doubt.
+  return courses.length === 1 && (courses[0].needed === null || courses[0].needed <= maxNeeded);
+}
+
 const levelOf = (reasons) => (reasons.some((r) => r.strength === "strong") ? "strong_signs"
   : reasons.length > 0 ? "some_signs" : null);
 
@@ -132,6 +142,7 @@ function scoreOne(student, context, ruleset) {
   return {
     onGrades: kept.length > absences.length,
     onAttendance: absences.length > 0,
+    oneClass: failsOnePassable(read, ruleset.settings.oneClass),
     rate: Math.max(read.facts.absence_rate.min, 0),
     result: {
       studentId: student.studentId,
@@ -140,6 +151,7 @@ function scoreOne(student, context, ruleset) {
       level: levelOf(reasons) ?? (blocked || checked === 0 ? "not_enough_data" : "no_signs"),
       order: null,
       flagged: false,
+      keptPlace: false,
       score: read.margins.length === 0 ? null : urgency(read, ruleset.settings.urgency),
       // Not a probability until a version has been tested on real outcomes.
       risk: null,
@@ -166,10 +178,41 @@ function rank(entries, valueOf, slotOf, length) {
 }
 
 /**
+ * The check-in list: most urgent first, except that at least `share` of the
+ * places, counted from the top, go to students failing one class they can
+ * still pass. It holds however far down the list a counselor gets, so the list
+ * can be cut anywhere. Those already high enough on urgency count toward it.
+ */
+function rankCheckIns(entries, share, length) {
+  const score = (entry) => entry.result.score ?? 0;
+  let waiting = [...entries].sort((a, b) => score(b) - score(a));
+  let placed = 0;
+  let oneClass = 0;
+  while (waiting.length > 0) {
+    // The small addition keeps 0.3 * 10 from landing just under 3.
+    const due = oneClass < Math.floor(share * (placed + 1) + 1e-9);
+    const next = (due && waiting.find((entry) => entry.oneClass)) || waiting[0];
+    const kept = next !== waiting[0] && score(next) < score(waiting[0]);
+    // Exact ties are placed together, as in rank().
+    const group = waiting.filter((entry) => score(entry) === score(next) && (!kept || entry.oneClass));
+    for (const { result } of group) {
+      result.order = placed + 1;
+      result.flagged = result.order <= length;
+      result.keptPlace = kept;
+    }
+    placed += group.length;
+    oneClass += group.filter((entry) => entry.oneClass).length;
+    const done = new Set(group);
+    waiting = waiting.filter((entry) => !done.has(entry));
+  }
+}
+
+/**
  * Score every student. Results keep the input order.
  *
  * There are two lists. The check-in list holds students with a sign in their
- * grades, now or last semester, most urgent first. The attendance list holds
+ * grades, now or last semester, most urgent first, with some places kept for
+ * students failing just one class. The attendance list holds
  * students missing school, by share of days missed. A student can be on both.
  * Each is cut to context.listLength.
  */
@@ -191,7 +234,7 @@ export function scoreAll(students, context, ruleset) {
   const listLength = chosen ?? Math.ceil(students.length * ruleset.settings.listShare);
 
   const scored = students.map((student) => scoreOne(student, context, ruleset));
-  rank(scored.filter((s) => s.onGrades), (s) => s.result.score ?? 0, (s) => s.result, listLength);
+  rankCheckIns(scored.filter((s) => s.onGrades), ruleset.settings.oneClass.share, listLength);
   rank(scored.filter((s) => s.onAttendance), (s) => s.rate, (s) => s.result.attendance, listLength);
 
   return {

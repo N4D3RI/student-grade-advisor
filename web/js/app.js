@@ -403,6 +403,7 @@ function weekPage() {
   });
 
   const rest = [
+    plan.chosen.some((e) => e.result.keptPlace) && "Some places are kept for students failing just one class they can still pass. Otherwise the most urgent come first.",
     plan.tied > 0 && `${plural(plan.tied, "more student")} ${plan.tied === 1 ? "ranks" : "rank"} the same as the last one here. Names decided the cut.`,
     plan.waiting > 0 && `${plural(plan.waiting, "other student")} with signs in their grades ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
     plan.seenEarlier > 0 && `${plural(plan.seenEarlier, "student")} you saw in an earlier week will come back if newer records still show warning signs.`,

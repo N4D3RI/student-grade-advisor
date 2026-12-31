@@ -46,7 +46,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 
 ## How the week, changes and results work
 
-* **This week** takes the scoring order as it is and shows as many students as the counselor asks for. A student seen in an earlier week steps aside so the next one gets a turn, and comes back if newer records still show warning signs.
+* **This week** takes the scoring order as it is (which keeps 3 of every 10 places for students failing just one class) and shows as many students as the counselor asks for. A student seen in an earlier week steps aside so the next one gets a turn, and comes back if newer records still show warning signs.
 * **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
 * **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
 
