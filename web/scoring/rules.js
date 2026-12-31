@@ -1,0 +1,162 @@
+// The first rule set: will this student fail any class this semester?
+//
+// Status is "trial". No version of these rules has been tested on real student
+// records. Most of the evidence is about ninth graders in large US districts
+// before the pandemic, and no study was found that tested early-term cutoffs
+// in grades 10 to 12. basis.kind is "guess" wherever a number is a judgement.
+//
+// Any change to a cutoff needs a new version, because stored predictions refer
+// to it.
+
+const SEATTLE = "https://www.seattleschools.org/wp-content/uploads/2021/07/9th-Grade-On-Track-Goal-EWIS-Research-Report.pdf";
+const AIR = "https://www.air.org/sites/default/files/2021-06/District-Guide-for-Creating-Indicators-for-Early-Warning-Systems-2016.pdf";
+const PITTSBURGH = "https://files.eric.ed.gov/fulltext/ED614901.pdf";
+const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Key-Findings-MG-Final.pdf";
+
+export const RULESET = {
+  id: "attendance-and-grades",
+  version: "2",
+  status: "trial",
+  target: "fails_any_course_v1",
+  settings: {
+    // Guess: within this many points of passing counts as a low mark, like a D.
+    lowMargin: 10,
+    // Guess: within this many points, one class alone is worth a check-in.
+    closeMargin: 3,
+    // Guess: "no signs" needs marks in at least this share of courses.
+    minMarkedShare: 0.75,
+    // Used when the school's own semester length is not given.
+    termDays: 90,
+    // Guess: list this share of students when the counselor has not chosen.
+    listShare: 0.1,
+    // How the check-in list is ordered. All in grade points. These were picked
+    // on made-up schools, so real records should replace them. See urgency()
+    // in score.js.
+    urgency: {
+      floor: 3, // how far a mark can still move at the very end
+      spread: 9, // how much further it can move with the whole term left
+      absence: 10, // room lost if every day were missed, on top of the marks
+      absenceFrom: 0.05, // absences up to this share cost nothing
+      failedClass: 2, // room lost for each class failed last semester
+      failedClassMax: 2, // and no more than this many are counted
+    },
+  },
+  rules: [
+    {
+      id: "failing_now",
+      code: "failing_courses",
+      list: "grades",
+      strength: "strong",
+      required: true,
+      when: [{ fact: "courses_failing", op: "at_least", value: 1 }],
+      basis: {
+        kind: "research",
+        url: SEATTLE,
+        note: "46% of ninth graders who ended off track had a failing mark or two Ds at the first quarter, against 7% of those on track. AIR's guide also uses one failure in any course for grades 9 to 12. Marks before the first quarter were not studied.",
+      },
+    },
+    {
+      id: "two_low_marks",
+      code: "close_to_failing",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [{ fact: "courses_low", op: "at_least", value: 2 }],
+      basis: {
+        kind: "research",
+        url: SEATTLE,
+        note: "Two or more Ds is the other half of the Seattle first-quarter measure. Ranking it below a failing mark is a judgement.",
+      },
+    },
+    {
+      id: "one_close_mark",
+      code: "close_to_failing",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [{ fact: "courses_close", op: "at_least", value: 1 }],
+      basis: {
+        kind: "guess",
+        note: "No study was found for one mark just above passing. Without this, a student at 61% in one class is missed until they fail it.",
+      },
+    },
+    {
+      id: "failed_last_term",
+      code: "failed_last_term",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [{ fact: "prior_failed_classes", op: "at_least", value: 1 }],
+      basis: {
+        kind: "research",
+        url: PITTSBURGH,
+        note: "In Pittsburgh high schools, failing a course in the previous quarter caught 62% of students who failed one, and 66% of those flagged did fail. Machine learning did about the same. This rule uses the previous semester, which was not studied.",
+      },
+    },
+    {
+      id: "absent_twentieth",
+      code: "missed_days",
+      list: "attendance",
+      strength: "some",
+      required: true,
+      when: [
+        { fact: "absence_rate", op: "at_least", value: 0.05 },
+        { fact: "days_absent", op: "at_least", value: 2 },
+      ],
+      basis: {
+        kind: "guess",
+        note: "Starts the attendance list well below the usual 10%, because a large California study found harm building steadily with no jump at a cutoff. The list is ordered by share of days missed, so the exact start matters little.",
+      },
+    },
+    {
+      id: "absent_tenth",
+      code: "missed_days",
+      list: "attendance",
+      strength: "strong",
+      required: false,
+      grades: [9, 10, 11],
+      when: [
+        { fact: "absence_rate", op: "at_least", value: 0.1 },
+        { fact: "days_absent", op: "at_least", value: 4 },
+      ],
+      basis: {
+        kind: "research",
+        url: AIR,
+        note: "AIR's guide uses 10% of instructional time for grades 9 to 12. The four-day minimum comes from Seattle, where half of ninth graders with 4 or more absences in the first six weeks ended off track, against 8% of the rest. Seniors are left out because they miss far more school, which is a judgement.",
+      },
+    },
+    {
+      id: "absent_fifth",
+      code: "missed_days",
+      list: "attendance",
+      strength: "strong",
+      required: false,
+      when: [
+        { fact: "absence_rate", op: "at_least", value: 0.2 },
+        { fact: "days_absent", op: "at_least", value: 4 },
+      ],
+      basis: {
+        kind: "guess",
+        note: "Lets a senior, or a student whose grade is unknown, still reach a strong sign. No study was found for this number.",
+      },
+    },
+    {
+      id: "low_start",
+      code: "low_start",
+      list: "grades",
+      strength: "some",
+      required: false,
+      // Guess: about one quarter, after which this year's marks say more.
+      toDay: 45,
+      when: [
+        { fact: "prior_gpa", op: "below", value: 2 },
+        { fact: "prior_attendance_rate", op: "below", value: 0.95 },
+      ],
+      basis: {
+        kind: "research",
+        url: CHICAGO,
+        note: "Eighth graders with a GPA below 2.0 and attendance below 95% had less than an even chance of being on track in ninth grade. Older grades were not studied.",
+      },
+    },
+  ],
+};
