@@ -11,9 +11,9 @@ import { contextOf, earlierMarks, guessRestart, marksIn, mayHaveStartedOver, per
 import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
-import { buildRoster, forScoring, guessSchoolDays, weekdaysAfter } from "../js/roster.js";
+import { buildRoster, forScoring } from "../js/roster.js";
 import { sampleFiles, sampleFinals } from "../js/sample.js";
-import { periodOf } from "../js/schoolyear.js";
+import { guessSchoolDays, periodOf, weekdaysAfter } from "../js/schoolyear.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 

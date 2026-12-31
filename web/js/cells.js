@@ -1,0 +1,17 @@
+// Small tests for the text in a cell or a header. Used wherever files are read.
+
+// Some exports write a header as "student.lastName", "[1]Student_Number" or "[courses]Course_Name".
+const PERSON = /teacher|staff|counselor|parent|guardian|contact/i;
+export const plain = (s) => s.trim().replace(/^\[(\w+)\]|^(\w+)\.(?=\w)/, (all) => (PERSON.test(all) ? `${all} ` : "")).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/%/g, " percent ").replace(/#/g, " number ").replace(/[^a-z0-9]+/g, " ").trim();
+
+// Passed, left, or never graded. The class cannot be failed, so it is not counted at all.
+export const NOT_GRADED = new Set(["P", "PASS", "W", "WD", "NG", "CR", "EX"]);
+// Normal in an export, but no mark yet.
+export const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "I", "INC"]);
+
+export const cell = (row, i) => (row.cells[i] ?? "").trim();
+export const isPercent = (v) => /^\d+(\.\d+)?\s*%?$/.test(v) && parseFloat(v) <= 120;
+export const isLetter = (v) => /^([A-D][+-]?|[EF])$/i.test(v);
+export const isGrade = (v) => isPercent(v) || isLetter(v);
+// Zeros do not say that a column has percentages. Some systems fill in 0 beside a letter.
+export const percents = (rows, i) => rows.filter((r) => isPercent(cell(r, i)) && parseFloat(cell(r, i)) > 0).length;

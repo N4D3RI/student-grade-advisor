@@ -1,60 +1,92 @@
 // Works out which column holds what. The counselor always sees and can change the result.
 
+import { NOT_GRADED, NO_GRADE, cell, isGrade, isLetter, isPercent, percents, plain } from "./cells.js";
 import { FileProblem, parseCsv } from "./csv.js";
+import { dateReader } from "./days.js";
 import { periodOf, planPeriods } from "./schoolyear.js";
+import { classColumns, hasClassColumns, useClassColumns } from "./wide.js";
 
+// Better than nothing for telling one class from another.
+const NUMBERED = ["course code", "course number", "course id", "section", "section number"];
+
+// For each, the better names come first, for files that have more than one of them. `like` is for names
+// that are not in the list. The counselor sees every guess.
 export const FIELDS = [
-  { key: "studentId", label: "Student ID", names: ["student id", "studentid", "student number", "student no", "id", "local id", "sis id", "pupil id", "id number", "perm id", "permanent id", "sis number", "student id number"] },
-  { key: "name", label: "Student name", names: ["student name", "student", "name", "full name", "pupil name", "last first", "lastfirst"] },
-  { key: "firstName", label: "First name", names: ["first name", "firstname", "first", "given name"] },
-  { key: "lastName", label: "Last name", names: ["last name", "lastname", "last", "surname", "family name"] },
-  { key: "gradeLevel", label: "Grade level", names: ["grade level", "gradelevel", "year level", "grade lvl", "grd lvl"] },
-  { key: "course", label: "Class", names: ["course", "class", "course name", "class name", "subject", "course title", "section"] },
-  { key: "grade", label: "Class grade", names: ["current grade", "course grade", "class grade", "percent", "percentage", "average", "mark", "score", "final grade", "current average", "grade percent", "letter grade", "course average", "class average", "quarter grade", "semester grade", "semester average", "progress grade", "midterm grade", "numeric grade"] },
+  { key: "studentId", label: "Student ID", names: ["student sis", "sis user id", "student number", "student id", "student id number", "student no", "studentid", "sis number", "sis id", "perm id", "permanent id", "local id", "local student id", "pupil id", "pupil number", "other id", "id number", "id"], like: /\b(student|stu|pupil|sis|perm|local|school) ?(id|num|number|no|nbr|identifier)\b|^id (no|num|number)$/ },
+  { key: "name", label: "Student name", names: ["student name", "full name", "student full name", "pupil name", "name last first", "last first", "lastfirst", "student", "name"], like: /\b(student|pupil|stu|full|last first) (full )?name\b|^name\b/ },
+  { key: "firstName", label: "First name", names: ["first name", "firstname", "student first name", "given name", "first"], like: /\bfirst name\b/ },
+  { key: "lastName", label: "Last name", names: ["last name", "lastname", "student last name", "surname", "family name", "last"], like: /\blast name\b/ },
+  { key: "gradeLevel", label: "Grade level", names: ["grade level", "gradelevel", "student grade level", "current grade level", "year level", "grade lvl", "grd lvl", "gr lvl", "gr level", "grd", "gr", "year in school"], like: /\b(grade|gr|grd) ?(level|lvl)\b/ },
+  { key: "course", label: "Class", names: ["course name", "class name", "course title", "class title", "course description", "class description", "course desc", "course short description", "course long name", "course", "class", "subject", ...NUMBERED], like: /\b(course|class|subject|section)\b.*\b(name|title|desc|description)\b/ },
+  { key: "grade", label: "Class grade", names: ["current grade", "course grade", "class grade", "percent", "percentage", "average", "mark", "score", "current score", "current percent", "current mark", "posted grade", "in progress grade", "final grade", "final score", "final percent", "current average", "grade percent", "letter grade", "course average", "class average", "quarter grade", "semester grade", "semester average", "progress grade", "midterm grade", "numeric grade"], like: /\b(current|running|overall|progress|posted|class|course|calculated)\b.*\b(grade|percent|pct|score|average|avg|mark)\b/ },
   { key: "period", label: "Grading period", names: ["grading period", "marking period", "reporting period", "store code", "storecode", "term code", "term", "term name", "grading task", "task name", "semester", "quarter", "trimester", "cycle", "final grade name"] },
   { key: "earlierGrade", label: "Grade earlier this semester", names: [] },
   { key: "earlierGrade2", label: "Another grade earlier this semester", names: [] },
-  { key: "daysAbsent", label: "Days absent", names: ["days absent", "absences", "absent", "total absences", "absent days", "absence days"] },
-  { key: "daysEnrolled", label: "School days so far", names: ["days enrolled", "days enroled", "enrolled days", "membership days", "days in membership", "school days", "days possible", "total days"] },
-  { key: "attendanceRate", label: "Attendance percent", names: ["attendance rate", "attendance", "attendance percent", "attendance percentage", "ada", "percent present"] },
-  { key: "gpa", label: "GPA before this semester", names: ["gpa", "cumulative gpa", "cum gpa", "overall gpa", "unweighted gpa", "cumulative unweighted gpa", "prior gpa", "previous gpa", "last year gpa", "last year s gpa", "gpa last year"] },
+  { key: "daysAbsent", label: "Days absent", names: ["days absent", "absent days", "absence days", "total days absent", "total absences", "absences", "absent", "days abs", "abs"], like: /\b(days?|total|ytd|full|number|sum|count)\b.*\babs(ent|ences?)?\b|\babs(ent|ences?)?\b.*\b(days?|total|ytd|count)\b/ },
+  { key: "daysEnrolled", label: "School days so far", names: ["days enrolled", "days enroled", "enrolled days", "membership days", "days in membership", "days of membership", "days membership", "membership", "school days", "days possible", "possible days", "days scheduled", "total days"], like: /\bdays?\b.*\b(enrolled|membership|possible|scheduled)\b|\b(enrolled|membership|possible|scheduled)\b.*\bdays?\b/ },
+  { key: "attendanceRate", label: "Attendance percent", names: ["attendance rate", "attendance percent", "attendance percentage", "percent present", "percent attendance", "percent attended", "ada", "ada percent", "attendance"], like: /\b(attendance|present|attended|ada)\b.*\b(rate|percent|percentage|pct)\b|\b(rate|percent|percentage|pct)\b.*\b(attendance|present|attended)\b/ },
+  { key: "absenceDate", label: "Date of each absence", names: ["attendance date", "absence date", "att date", "date absent", "absent date", "calendar date", "date"] },
+  { key: "absenceCode", label: "Attendance code", names: ["attendance description", "absence description", "attendance code description", "code description", "att description", "attendance type", "absence type", "attendance status", "attendance code", "absence code", "att code", "status", "code", "type", "attendance", "absent", "absence reason", "reason", "excuse", "description"] },
+  { key: "classPeriod", label: "Class period", names: ["class period", "attendance period", "period number", "period name", "period", "per", "hour", "block"] },
+  { key: "gpa", label: "GPA before this semester", names: ["cumulative unweighted gpa", "cumulative gpa", "cum gpa", "overall gpa", "prior gpa", "previous gpa", "last year gpa", "last year s gpa", "gpa last year", "unweighted gpa", "gpa"], like: /\bgpa\b/ },
   { key: "lastGrade", label: "Grade last semester", names: ["last semester grade", "grade last semester", "previous semester grade", "prior semester grade", "last semester s grade"] },
   { key: "failedClasses", label: "Classes failed last semester", names: ["classes failed last semester", "courses failed last semester", "classes failed", "courses failed", "failed classes", "failed courses", "prior failures"] },
 ];
 
-// Some exports write a header as "student.lastName" or "[1]Student_Number".
-const plain = (s) => s.replace(/^\[\d+\]|^\w+\.(?=\w)/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/%/g, " percent").replace(/[^a-z0-9]+/g, " ").trim();
 const isLevel = (v) => /^0?([6-9]|1[0-2])(th)?$/i.test(v);
+
+// Where a header is in the names of a field, or -1. "studentnumber" is "student number".
+const rankOf = (field, h) => field.names.findIndex((n) => n === h || n.replace(/ /g, "") === h.replace(/ /g, ""));
 
 function fieldFor(header, values) {
   const h = plain(header);
   if (h === "grade") {
     // "Grade" means year in some exports and marks in others. The values tell them apart.
-    const filled = values.filter(Boolean);
-    return filled.length && filled.every(isLevel) ? "gradeLevel" : "grade";
+    const filled = values.map((v) => v.trim()).filter(Boolean);
+    return filled.length && filled.filter(isLevel).length >= 0.9 * filled.length ? "gradeLevel" : "grade";
   }
-  return FIELDS.find((f) => f.names.includes(h))?.key;
+  // A percent of days missed is the opposite of attendance, and a teacher's name is not a student's.
+  if (/\babs/.test(h) && /\b(percent|percentage|pct|rate)\b/.test(h)) return undefined;
+  if (/\b(teachers?|staff|counselors?|parents?|guardians?|contacts?|school name|state)\b/.test(h)) return undefined;
+  const field = FIELDS.find((f) => rankOf(f, h) >= 0) ?? FIELDS.find((f) => f.like?.test(h));
+  // A guess from part of a name also has to look right.
+  if (field?.key === "grade" && rankOf(field, h) < 0 && values.some((v) => v && !isGrade(v.trim()) && !NOT_GRADED.has(v.trim().toUpperCase()) && !NO_GRADE.has(v.trim().toUpperCase()))) return undefined;
+  return field?.key;
 }
-
-// Passed, left, or never graded. The class cannot be failed, so it is not counted at all.
-export const NOT_GRADED = new Set(["P", "PASS", "W", "WD", "NG", "CR", "EX"]);
-
-const cell = (row, i) => (row.cells[i] ?? "").trim();
-const isPercent = (v) => /^\d+(\.\d+)?\s*%?$/.test(v) && parseFloat(v) <= 120;
-const isLetter = (v) => /^([A-D][+-]?|[EF])$/i.test(v);
-const isGrade = (v) => isPercent(v) || isLetter(v);
-// Zeros do not say that a column has percentages. Some systems fill in 0 beside a letter.
-const percents = (rows, i) => rows.filter((r) => isPercent(cell(r, i)) && parseFloat(cell(r, i)) > 0).length;
 
 export function guessMapping(headers, rows) {
   const mapping = Object.fromEntries(FIELDS.map((f) => [f.key, -1]));
+  const rank = (key, i) => {
+    const at = rankOf(FIELDS.find((f) => f.key === key), plain(headers[i]));
+    return at < 0 ? 99 : at;
+  };
   headers.forEach((header, i) => {
     const key = fieldFor(header, rows.map((r) => r.cells[i] ?? ""));
+    if (!key) return;
     // Percentages say more than letters, so a file with both uses the percentages.
-    if (key && (mapping[key] === -1 || (key === "grade" && percents(rows, i) > percents(rows, mapping.grade)))) mapping[key] = i;
+    const better = () => (key === "grade" ? percents(rows, i) > percents(rows, mapping.grade) : key !== "gradeLevel" && rank(key, i) < rank(key, mapping[key]));
+    // An empty column says nothing, whatever its name.
+    if (mapping[key] === -1 || (better() && rows.some((r) => cell(r, i)))) mapping[key] = i;
   });
   if (mapping.period >= 0 && !periodRows({ headers, rows, mapping }).length) mapping.period = -1;
+  matchDays(headers, rows, mapping);
   return mapping;
+}
+
+// Finds out whether a file has a row for each absence. A date beside grades or totals is something else.
+function matchDays(headers, rows, m) {
+  const valuesIn = (i) => (i < 0 ? [] : rows.map((r) => cell(r, i)).filter(Boolean));
+  const dates = valuesIn(m.absenceDate);
+  const [ids, totals] = [valuesIn(m.studentId), ["daysAbsent", "attendanceRate"].filter((key) => m[key] >= 0)];
+  // "Absent" or "Attendance" beside a date can be about that day: a word, a code, 0 or 1.
+  const aboutDay = totals.every((key) => valuesIn(m[key]).every((v) => !isPercent(v) || parseFloat(v) <= 1));
+  const daily = m.grade < 0 && dates.length > 0 && dates.filter(dateReader(dates)).length >= 0.8 * dates.length && (!totals.length || (aboutDay && new Set(ids).size < ids.length));
+  if (!daily) return void Object.assign(m, { absenceDate: -1, absenceCode: -1, classPeriod: -1 });
+  const field = FIELDS.find((f) => f.key === "absenceCode");
+  const codes = headers.map((h, i) => ({ i, rank: rankOf(field, plain(h)), filled: valuesIn(i).length })).filter(({ i, rank }) => rank >= 0 && i !== m.absenceDate);
+  // A few dozen different texts can be ticked one by one. More are notes.
+  const usable = codes.filter(({ i, filled }) => filled && new Set(valuesIn(i)).size <= 30).sort((a, b) => (b.filled >= rows.length / 2) - (a.filled >= rows.length / 2) || a.rank - b.rank);
+  Object.assign(m, { absenceCode: usable[0]?.i ?? -1, period: -1 }, ...totals.map((key) => ({ [key]: -1 })));
 }
 
 // Beside a letter, a percent can be blank or 0 because nobody entered one. Then the letter says more.
@@ -81,10 +113,10 @@ function fillFromLetters({ headers, rows }) {
 const nameOf = ({ kind, n }) => `${kind} ${n ?? ""}`.trim();
 
 // The columns with the grades of one period. With a letter and a percent for the same one, the percent.
-function periodColumns({ headers, rows, mapping }) {
+function periodColumns({ headers, rows, mapping, wide }) {
   const found = new Map();
   // Without a class these could be totals, such as days absent in each quarter.
-  if (mapping.course >= 0) headers.forEach((header, key) => {
+  if (mapping.course >= 0 && !wide) headers.forEach((header, key) => {
     const period = periodOf(header);
     if (!period) return;
     const values = rows.map((r) => cell(r, key)).filter(Boolean);
@@ -175,11 +207,17 @@ export function readTable(name, source) {
   all.slice(0, 10).forEach((row, i) => {
     if (score(row) > score(all[at])) at = i;
   });
-  const rows = all.slice(at + 1);
+  // And a line with a total or a date below the last one.
+  const rows = all.slice(at + 1).filter(({ cells }) => cells.filter(Boolean).length > 1 || !/[\s:]/.test(cells.find(Boolean) ?? ""));
   if (!rows.length) throw new FileProblem(`${name} has no student rows.`);
-  const headers = all[at].cells.map((c, i) => c || `Column ${i + 1}`);
+  const headers = all[at].cells.map((c, i) => c.replace(/\s+/g, " ") || `Column ${i + 1}`);
   fillFromLetters({ headers, rows });
-  return { name, headers, rows, mapping: guessMapping(headers, rows), periods: null };
+  const table = { name, headers, rows, mapping: guessMapping(headers, rows), periods: null };
+  const numbered = NUMBERED.includes(plain(headers[table.mapping.course] ?? ""));
+  if (numbered && table.mapping.grade < 0) table.mapping.course = -1;
+  const columns = classColumns(table);
+  if (hasClassColumns(table, columns)) useClassColumns(table, columns);
+  return table;
 }
 
 // The tables in a file. A workbook has one for each sheet with student IDs. If it has none, its first
@@ -207,7 +245,9 @@ export function mappingProblems(tables, settings) {
     if (!has(t, "studentId")) {
       problems.push(`${t.name}: choose the student ID column. Names alone can mix up two students.`);
     }
-    if (!["grade", "earlierGrade", "daysAbsent", "attendanceRate", "gpa", "lastGrade", "failedClasses"].some((key) => has(t, key))) {
+    if (t.wide && !t.wide.columns.length) {
+      problems.push(`${t.name}: tick the columns that have the grades of a class.`);
+    } else if (!["grade", "earlierGrade", "daysAbsent", "attendanceRate", "absenceDate", "gpa", "lastGrade", "failedClasses"].some((key) => has(t, key))) {
       problems.push(`${t.name}: choose a class grade or an attendance column.`);
     }
     if (needsSchoolDays([t]) && t.mapping.attendanceRate < 0 && !(settings.schoolDays > 0)) {
