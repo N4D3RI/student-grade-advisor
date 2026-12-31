@@ -78,7 +78,8 @@ test("xlsx: every sheet with student IDs is used, and hidden or empty ones are n
   );
   assert.deepEqual(sheets.map((s) => s.name), ["Read me", "Contact", "Grades & more", "Attendance"]);
   assert.deepEqual(readTables({ name: "book.xlsx", sheets }).map((t) => [t.name, t.rows.length]), [["book.xlsx, Grades & more", 1], ["book.xlsx, Attendance", 1]]);
-  assert.deepEqual(readTables({ name: "book.xlsx", sheets: sheets.slice(0, 1) }).map((t) => t.name), ["book.xlsx"], "the counselor can choose the columns");
+  const own = [{ name: "A", rows: [["Nr", "Punkte"], ["1", "80"]].map((cells, i) => ({ line: i + 1, cells })) }];
+  assert.deepEqual(readTables({ name: "book.xlsx", sheets: own }).map((t) => t.name), ["book.xlsx"], "the counselor can choose the columns");
   assert.throws(() => readTables({ name: "book.xlsx", sheets: [{ name: "A", rows: [{ line: 1, cells: ["ID"] }] }] }), /no student rows/);
 });
 

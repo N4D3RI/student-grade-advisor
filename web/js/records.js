@@ -245,7 +245,8 @@ const validFacts = (s) =>
 function validRoster(r) {
   const s = r?.settings;
   return (
-    text(s?.term, s?.termEnds, s?.recordsDate) &&
+    text(s?.term, s?.termStarts ?? "", s?.termEnds, s?.recordsDate) &&
+    Object.values(s.absentCodes ?? {}).every((v) => typeof v === "boolean") &&
     Number.isFinite(s.passingMark) &&
     numberOrNull(s.schoolDays, s.termDays ?? null) &&
     Array.isArray(restartsOf(s)) &&

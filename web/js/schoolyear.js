@@ -1,5 +1,6 @@
 // Reads the names schools give their grading periods, such as Q1, S1 or 2nd six weeks. Works out which
 // grades are the newest, which are from earlier in the semester, and which are from the one before.
+// Also counts school days between dates.
 
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 const KINDS = [
@@ -15,7 +16,7 @@ const KINDS = [
 // { kind, n }, or null when the text does not name a grading period.
 export function periodOf(text) {
   const all = text.toLowerCase().replace(/%/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
-  let words = all.replace(/\b20\d\d( (20)?\d\d)?\b|^\d\d \d\d\b/g, " ").replace(/\b(grades?|marks?|avg|average|percent(age)?|pct|score|letter)\b/g, " ").replace(/\s+/g, " ").trim();
+  let words = all.replace(/\b20\d\d( (20)?\d\d)?\b|^\d\d \d\d\b/g, " ").replace(/\b(grades?|grd?|marks?|avg|average|percent(age)?|pct|score|letter)\b/g, " ").replace(/\s+/g, " ").trim();
   if (words !== "final" && !/exam/.test(words)) words = words.replace(/\bfinal\b/, "").trim();
   if (/^20\d\d (20)?\d\d$/.test(all)) return { kind: "year", n: null };
   if (/^(fall|spring)( sem(ester)?)?$/.test(words)) return { kind: "semester", n: words.startsWith("fall") ? 1 : 2 };
@@ -75,4 +76,33 @@ export function planPeriods(found, { date = "", over = false, now: chosen } = {}
     parts: parts / terms,
     ended: now?.part > 0 && placed.some(later),
   };
+}
+
+const dayBefore = (date) => new Date(Date.parse(`${date}T12:00Z`) - 864e5).toISOString().slice(0, 10);
+
+// Weekdays after one date, up to and including another, without the last week of December.
+// Other holidays are not known, so it runs a little high.
+export function weekdaysAfter(from, to) {
+  const end = Date.parse(`${to}T12:00Z`);
+  let days = 0;
+  for (let d = Date.parse(`${from}T12:00Z`) + 864e5; d <= end && days < 260; d += 864e5) {
+    const day = new Date(d);
+    const date = day.toISOString().slice(5, 10);
+    if (day.getUTCDay() % 6 && date < "12-24" && date !== "01-01") days++;
+  }
+  return days;
+}
+
+// How many school days of the semester have passed, going by the dates alone. A US semester has
+// about 88 and most start in late August or late January. Null in January, when one ends and
+// the next begins, unless the first or last day is known.
+export function guessSchoolDays({ recordsDate, termStarts, termEnds }) {
+  if (termStarts && termStarts <= recordsDate) return Math.max(1, weekdaysAfter(dayBefore(termStarts), recordsDate));
+  const left = termEnds && termEnds >= recordsDate ? weekdaysAfter(recordsDate, termEnds) : null;
+  const [year, date] = [recordsDate.slice(0, 4), recordsDate.slice(5)];
+  let passed = null;
+  if (left !== null && left <= 90) passed = 88 - left;
+  else if (date >= "08-01") passed = weekdaysAfter(`${year}-08-25`, recordsDate);
+  else if (date > "01-25") passed = weekdaysAfter(`${year}-01-20`, recordsDate);
+  return passed === null ? null : Math.min(88, Math.max(3, passed));
 }

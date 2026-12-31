@@ -1,12 +1,13 @@
 // Combines the opened files into one entry per student.
 // Anything unreadable is left blank and reported, never guessed.
 
-import { NOT_GRADED, useOfRow } from "./columns.js";
+import { NOT_GRADED, NO_GRADE } from "./cells.js";
+import { useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
+import { countDays, isDaily, schoolDaysIn } from "./days.js";
+import { guessSchoolDays, weekdaysAfter } from "./schoolyear.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
-// Normal in an export, but no mark yet.
-const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "I", "INC"]);
 
 // Optional history. Each has a name for messages and a test for a usable value.
 const PRIOR = {
@@ -27,6 +28,15 @@ function idReader(tables) {
   return clash ? (id) => id : withoutZeros;
 }
 
+// "Lee, Ann" is Ann Marie Lee. An ID that is used for two people has two names with little in common.
+const wordsIn = (name) => new Set(name.toLowerCase().split(/[^\p{L}\p{N}'-]+/u).filter(Boolean));
+function samePerson(a, b) {
+  if (a === b) return true;
+  const [x, y] = [wordsIn(a), wordsIn(b)];
+  const both = [...x].filter((w) => y.has(w)).length;
+  return both >= Math.min(2, x.size, y.size);
+}
+
 function number(text) {
   const t = text.replace(/\s*%$/, "").replace(/^(-?\d+),(\d+)$/, "$1.$2");
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null;
@@ -38,18 +48,22 @@ function number(text) {
 //   courses: [{ name, mark, earlier }], prior: { gpa, attendanceRate, failedClasses, courses } }
 // A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0. `earlier` is only
 // there when the files have grades from finished grading periods of this semester.
-export function buildRoster(tables, settings) {
+export function buildRoster(tables, given) {
+  // A file with a row for each absence shows how many school days there were.
+  const settings = { ...given, schoolDays: given.schoolDays || (tables.some((t) => t.mapping.daysEnrolled >= 0) ? null : schoolDaysIn(tables, given)) };
   const students = new Map();
   const issues = [];
   const has = { grades: false, attendance: false };
   const dropped = new Set(); // classes left or passed
   const averaged = new Set(); // students whose days missed are the average of their classes
+  const lists = []; // files that only have absences
   const readId = idReader(tables);
 
   for (const table of tables) {
     const { mapping: m, rows } = table;
+    issues.push(...(table.notes ?? []));
     // In a file with a row for each grading period, what each row's grade is for.
-    const useOf = m.period >= 0 && table.periods ? useOfRow(table) : () => "now";
+    const useOf = isDaily(table) ? () => "none" : m.period >= 0 && table.periods ? useOfRow(table) : () => "now";
     const wholeYear = [];
     const absences = new Map();
     const written = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
@@ -64,6 +78,7 @@ export function buildRoster(tables, settings) {
 
     const highest = (key) => rows.reduce((most, r) => Math.max(most, number(get(r, key)) ?? -Infinity), -Infinity);
 
+    const shownIdIn = (row) => get(row, "studentId").replace(/^(\d+)\.0+$/, "$1");
     const marks = rows.filter((r) => number(get(r, "grade")) !== null).length;
     if (marks >= 3 && highest("grade") <= 5) {
       throw new FileProblem(`${table.name}: the class grades look like a 4 point scale. This version reads percentages from 0 to 100, or letters from A to F.`);
@@ -74,7 +89,7 @@ export function buildRoster(tables, settings) {
     if (!gpaScale) issues.push(`${table.name}: the GPA column goes above 5, so it was left out. This version reads a 4 point scale.`);
 
     for (const row of rows) {
-      const shownId = get(row, "studentId").replace(/^(\d+)\.0+$/, "$1");
+      const shownId = shownIdIn(row);
       const id = readId(shownId);
       if (!id) {
         report(row, "no student ID, so the row was skipped.");
@@ -91,14 +106,14 @@ export function buildRoster(tables, settings) {
       }
 
       const name = get(row, "name") || [get(row, "firstName"), get(row, "lastName")].filter(Boolean).join(" ");
-      if (name && s.name && name !== s.name) report(row, `student ID ${id} is used for both ${s.name} and ${name}. Check the file.`);
+      if (name && s.name && !samePerson(name, s.name)) report(row, `student ID ${id} is used for both ${s.name} and ${name}. Check the file.`);
       s.name ||= name;
       const level = get(row, "gradeLevel");
       const year = Number(level.replace(/^grade\s+/i, "").replace(/th$/i, ""));
       if (level && Number.isInteger(year) && year >= 1 && year <= 12) s.gradeLevel ??= year;
       else if (level) report(row, `grade level "${level}" could not be read.`);
 
-      const use = useOf(row);
+      const use = row.noClass ? "none" : useOf(row);
       if (m.lastGrade >= 0) readLastGrade(row, s, get, report, "lastGrade");
       if (use === "last") readLastGrade(row, s, get, report, "grade");
       if (typeof use === "number") readEarlier(row, s, get, report, "grade", use);
@@ -106,13 +121,15 @@ export function buildRoster(tables, settings) {
       if (m.earlierGrade2 >= 0) readEarlier(row, s, get, report, "earlierGrade2", 1);
       if (use === "now" && m.grade >= 0) readGrade(row, s, get, report);
       if (use === "year") wholeYear.push([row, s]);
-      if (use === "now" || use === "year") readAttendance(row, s, get, report, rateScale, absences);
+      if (["now", "year", "none"].includes(use)) readAttendance(row, s, get, report, rateScale, absences);
       for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
     }
     // A class that is only graded for the whole year has no other row.
     for (const [row, s] of wholeYear) if (!s.courses.some((c) => c.name === courseName(row, get))) readGrade(row, s, get, report);
+    if (isDaily(table)) readDays(table, absences, (row) => readId(shownIdIn(row)));
     useAttendance(table, absences);
   }
+  absentNever();
 
   // A number from 0 to 120, a letter, or null when there is no grade or it cannot be read.
   function readMark(row, key, get, report) {
@@ -192,6 +209,31 @@ export function buildRoster(tables, settings) {
     if (!before || missedMore(before, next) > 0) byClass.set(courseName(row, get), next);
   }
 
+  // Counts the rows with a date. `lists` keeps the files that only have absences.
+  function readDays(table, absences, idOf) {
+    const { days, everyDay, unread } = countDays(table, settings, idOf);
+    if (unread) issues.push(`${table.name}: ${unread} ${unread === 1 ? "row has" : "rows have"} no date that could be read, so ${unread === 1 ? "it was" : "they were"} left out.`);
+    for (const [id, { missed, listed }] of days) {
+      if (everyDay && !listed) continue;
+      has.attendance = true;
+      const total = everyDay ? listed : null;
+      absences.set(students.get(id), new Map([["", { daysAbsent: Math.min(missed, total ?? settings.schoolDays ?? missed), daysEnrolled: total, attendanceRate: null }]]));
+    }
+    if (!everyDay) lists.push({ name: table.name, ids: new Set(days.keys()) });
+  }
+
+  // Somebody who is not in a list of absences was never absent. But when nobody in a grade is in
+  // it, the list probably leaves out that grade.
+  function absentNever() {
+    if (!lists.length) return;
+    const all = [...students.values()];
+    const listed = (s) => lists.some(({ ids }) => ids.has(s.studentId));
+    const covered = new Set(all.filter(listed).map((s) => s.gradeLevel));
+    const never = all.filter((s) => covered.has(s.gradeLevel) && absenceRate(s, settings.schoolDays) === null);
+    for (const s of never) s.daysAbsent = 0;
+    if (never.length) issues.push(`${lists[0].name} lists absences only. ${never.length} ${never.length === 1 ? "student is" : "students are"} not in it, so ${never.length === 1 ? "that student was" : "they were"} counted as never absent.`);
+  }
+
   // Above 0 when the second one missed more, and 0 when they missed the same.
   function missedMore(before, after) {
     const more = absenceRate(after, settings.schoolDays) - absenceRate(before, settings.schoolDays);
@@ -249,7 +291,7 @@ export function buildRoster(tables, settings) {
   blankUngraded(list, issues);
   const schoolDays = daysIntoTerm(list, settings, issues);
   const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
-  return { students: list, issues, has, settings: { ...settings, schoolDays, termDays } };
+  return { students: list, issues: [...new Set(issues)], has, settings: { ...settings, schoolDays, termDays } };
 }
 
 // How far into the term it is decides how much an early grade is trusted. The counselor says
@@ -274,32 +316,6 @@ function blankUngraded(students, issues) {
     for (const c of zeros) c.mark = null;
     issues.push(`${name}: ${zeros.length} of ${marks.length} students have a 0, so those were read as not graded yet.`);
   }
-}
-
-// Weekdays after one date, up to and including another, without the last week of December.
-// Other holidays are not known, so it runs a little high.
-export function weekdaysAfter(from, to) {
-  const end = Date.parse(`${to}T12:00Z`);
-  let days = 0;
-  for (let d = Date.parse(`${from}T12:00Z`) + 864e5; d <= end && days < 260; d += 864e5) {
-    const day = new Date(d);
-    const date = day.toISOString().slice(5, 10);
-    if (day.getUTCDay() % 6 && date < "12-24" && date !== "01-01") days++;
-  }
-  return days;
-}
-
-// How many school days of the semester have passed, going by the dates alone. A US semester has
-// about 88 and most start in late August or late January. Null in January, when one ends and
-// the next begins.
-export function guessSchoolDays({ recordsDate, termEnds }) {
-  const left = termEnds && termEnds >= recordsDate ? weekdaysAfter(recordsDate, termEnds) : null;
-  const [year, date] = [recordsDate.slice(0, 4), recordsDate.slice(5)];
-  let passed = null;
-  if (left !== null && left <= 90) passed = 88 - left;
-  else if (date >= "08-01") passed = weekdaysAfter(`${year}-08-25`, recordsDate);
-  else if (date > "01-25") passed = weekdaysAfter(`${year}-01-20`, recordsDate);
-  return passed === null ? null : Math.min(88, Math.max(3, passed));
 }
 
 // The share of school days missed, or null when it is not known.

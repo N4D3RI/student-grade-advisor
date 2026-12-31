@@ -4,7 +4,7 @@
 
 import { markMargin, semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { guessSchoolDays, weekdaysAfter } from "./roster.js";
+import { guessSchoolDays, weekdaysAfter } from "./schoolyear.js";
 
 // When newer grades cannot be the earlier ones with more work added. From made-up schools: grades for
 // the whole semester move by a median of 0 to 4 points between two files. After starting over they
