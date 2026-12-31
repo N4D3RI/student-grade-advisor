@@ -72,6 +72,31 @@ export function markMargin(raw, passingPercent) {
   return { margin: raw - passingPercent, percent: raw };
 }
 
+const LETTERS = Object.entries(LETTER_MARGIN).filter(([letter]) => letter !== "E").flatMap(([letter, margin]) =>
+  (letter === "F" ? [["F", margin]] : [[`${letter}-`, margin - 3], [letter, margin], [`${letter}+`, margin + 3]]));
+const closestLetter = (margin) =>
+  LETTERS.reduce((a, b) => (Math.abs(b[1] - margin) < Math.abs(a[1] - margin) ? b : a))[0];
+
+const usableMarks = (marks, passingPercent) =>
+  (Array.isArray(marks) ? marks : []).filter((mark) => markMargin(mark, passingPercent));
+
+/**
+ * One mark for the semester so far. Some schools start marks over every quarter
+ * or six weeks and average them at the end, so each finished one counts once.
+ * The current one counts for less until it has enough school days behind it.
+ * Without finished ones this is the mark itself.
+ */
+export function semesterMark({ mark, earlier }, { periodDays, passingPercent }, { fullPeriodDays }) {
+  const finished = usableMarks(earlier, passingPercent);
+  if (finished.length === 0) return mark;
+  const parts = finished.map((m) => ({ ...markMargin(m, passingPercent), weight: 1 }));
+  const now = markMargin(mark, passingPercent);
+  if (now) parts.push({ ...now, weight: Math.min(1, (periodDays ?? fullPeriodDays) / fullPeriodDays) });
+  const total = (value) => parts.reduce((sum, part) => sum + part.weight * value(part), 0);
+  const margin = total((part) => part.margin) / total(() => 1);
+  return parts.every(({ percent }) => percent === null) ? closestLetter(margin) : Math.round(margin + passingPercent);
+}
+
 /**
  * Classify one mark as "failing", "low", "fine", or null when unreadable.
  * "low" means passing, but within lowMargin points of the passing mark.
@@ -181,10 +206,19 @@ function readLastTerm(listed, passingPercent) {
 function marksToCheck(courses, checkBelow) {
   const read = courses.filter((course) => course.read);
   return read.filter((course) => {
-    if (course.confirmed || course.read.percent === null || course.read.percent >= checkBelow || course.read.margin >= 0) return false;
+    if (course.confirmed || (course.now?.percent ?? checkBelow) >= checkBelow || course.read.margin >= 0) return false;
     const others = read.filter((other) => other !== course);
     return others.length >= 2 && others.filter((o) => o.read.margin >= 0).length > others.length / 2;
   });
+}
+
+/** The average so far with every school day counted the same, or null when part of it is not known. */
+function averageSoFar({ now, read, finished }, elapsed, periodDays, passingPercent) {
+  if (periodDays === null) return finished.length === 0 ? read.percent : null;
+  const percents = finished.map((mark) => markMargin(mark, passingPercent).percent);
+  if (elapsed === null || percents.length === 0 || percents.includes(null) || now?.percent === null) return null;
+  const before = percents.reduce((sum, percent) => sum + percent, 0) / percents.length;
+  return (before * (elapsed - periodDays) + (now?.percent ?? before) * periodDays) / elapsed;
 }
 
 export function studentFacts(student, context, settings) {
@@ -193,17 +227,23 @@ export function studentFacts(student, context, settings) {
   const attendance = readAttendance(student, context, missing);
   const elapsed = readNumber(context.schoolDaysElapsed, "schoolDaysElapsed", 0, 400, []);
   const termDays = readNumber(context.termDays, "termDays", 1, 400, []) ?? settings.termDays;
+  // Only a number when marks started over after the semester began.
+  const given = readNumber(context.periodDays, "periodDays", 0, 400, []);
+  const periodDays = given !== null && given < (elapsed ?? Infinity) ? given : null;
 
   const listed = Array.isArray(student.courses) ? student.courses : [];
   if (listed.length === 0) missing.push({ field: "courses", reason: "not_given" });
-  const courses = listed.map(({ name = null, mark, confirmed = false }) => {
-    const read = markMargin(mark, context.passingPercent);
-    if (!read) {
+  const courses = listed.map(({ name = null, mark, confirmed = false, earlier }) => {
+    const now = markMargin(mark, context.passingPercent);
+    const finished = usableMarks(earlier, context.passingPercent);
+    // No mark yet this quarter is normal, as long as there is one from before.
+    if (!now && !(notGiven(mark) && finished.length > 0)) {
       missing.push({
         field: "mark", course: name, reason: notGiven(mark) ? "not_given" : "not_usable",
       });
     }
-    return { name, mark, read, confirmed: confirmed === true };
+    const soFar = semesterMark({ mark, earlier }, { periodDays, passingPercent: context.passingPercent }, settings);
+    return { name, mark, soFar, now, finished, read: markMargin(soFar, context.passingPercent), confirmed: confirmed === true };
   });
   const doubtful = marksToCheck(courses, settings.checkBelow);
 
@@ -224,24 +264,35 @@ export function studentFacts(student, context, settings) {
     courses: courses
       .filter(({ read }) => read && isOne(read.margin))
       .sort((a, b) => a.read.margin - b.read.margin)
-      .map(({ name, mark, read }) => ({
-        name, mark, needed: neededToPass(read.percent, context.passingPercent, elapsed, termDays),
+      .map((course) => ({
+        name: course.name,
+        mark: course.soFar,
+        // Where marks start over: the finished ones, then the current one.
+        ...(course.finished.length > 0 && { periods: [...course.finished, ...(course.now ? [course.mark] : [])] }),
+        needed: neededToPass(averageSoFar(course, elapsed, periodDays, context.passingPercent), context.passingPercent, elapsed, termDays),
       })),
     graded: courses.filter(({ read }) => read).length,
   });
   const known = (value) => (value === null ? UNKNOWN : exactly(value));
+
+  // The share of the semester's work behind a mark. Half is assumed when nobody said how
+  // far along it is. A mark that started over, with nothing from before, rests on little.
+  const gone = elapsed === null ? 0.5 : Math.min(1, elapsed / termDays);
+  const earlierKnown = courses.some(({ finished }) => finished.length > 0);
+  const restsOn = ({ read, finished }) =>
+    (periodDays === null || finished.length > 0 || (!read && earlierKnown) ? gone : Math.min(gone, periodDays / termDays));
 
   return {
     missing,
     checkMarks: doubtful.map(({ name, mark }) => ({ name, mark })),
     // One entry for every class, as points above passing. null where there is no mark.
     classes: courses.map((course) => ({
-      margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name),
+      margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name), gone: restsOn(course),
     })),
     // What is usual for the student, before this semester.
     history: gpa === null ? lastTerm.average : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
-    // Share of the term still to come. Half is assumed when nobody said.
-    remaining: elapsed === null ? 0.5 : Math.max(0, 1 - elapsed / termDays),
+    // Share of the term still to come.
+    remaining: 1 - gone,
     facts: {
       days_absent: attendance.days,
       absence_rate: attendance.rate,

@@ -19,9 +19,11 @@ const { scorer, target, rules, results } = scoreAll(students, context, RULESET);
 ```
 
 **student**: `{ studentId, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
-courses: [{ name, mark, confirmed }], prior: { gpa, attendanceRate,
+courses: [{ name, mark, earlier, confirmed }], prior: { gpa, attendanceRate,
 failedClasses, courses: [{ name, mark }] } }`. Rates run from 0 to 1.
-`gradeLevel` is a whole number. A mark is a percent or a letter. `confirmed:
+`gradeLevel` is a whole number. A mark is a percent or a letter. `earlier` is
+for schools that start marks over every quarter or six weeks: a list of the
+class's marks from the grading periods of this semester that are over. `confirmed:
 true` says someone checked a very low mark and it is right. `prior` is last
 year's GPA (on a 4 point scale) and attendance, then last semester: the number
 of classes failed, and the marks. Without a number, the failing marks are
@@ -30,12 +32,14 @@ Day counts are used before `attendanceRate`, and `schoolDaysElapsed` stands in
 for a missing `daysEnrolled`. List classes that have no mark yet, because they
 count too.
 
-**context**: `{ recordsDate, schoolDaysElapsed, termDays, passingPercent,
-listLength }`. `schoolDaysElapsed` counts school days since the semester began.
-A guess is much better than `null`, which means half way: wrong by a few days
-costs next to nothing, and assuming half costs 2 to 4 points in the first weeks. `termDays` is the length of
-the semester, 90 if `null`. `listLength` is how many students the counselor
-wants to see, a tenth of the file if `null`.
+**context**: `{ recordsDate, schoolDaysElapsed, termDays, periodDays,
+passingPercent, listLength }`. `schoolDaysElapsed` counts school days since the
+semester began. A guess is much better than `null`, which means half way: wrong
+by a few days costs next to nothing, and assuming half costs 2 to 4 points in
+the first weeks. `termDays` is the length of the semester, 90 if `null`.
+`periodDays` counts school days since marks last started over, `null` if they
+cover the whole semester. `listLength` is how many students the counselor wants
+to see, a tenth of the file if `null`.
 
 There are two lists. The **check-in list** holds students with a sign in their
 grades, most urgent first, with 3 of every 10 places kept for students failing
@@ -60,7 +64,7 @@ attendance, reasons, missing, checkMarks }`
 
 | reason code | values |
 | --- | --- |
-| `failing_courses`, `close_to_failing` | `{ courses: [{ name, mark, needed }], graded }`, lowest mark first |
+| `failing_courses`, `close_to_failing` | `{ courses: [{ name, mark, periods, needed }], graded }`, lowest mark first. `periods` is only there for a class with `earlier` marks: those and the current one. `mark` then stands for the semester so far |
 | `failed_last_term` | `{ failedClasses, classes: [{ name, mark }] }`, with `classes` only when they were counted from last semester's marks |
 | `low_start` | `{ gpa, attendanceRate }`, both from last year |
 | `missed_days` | `{ rate, daysAbsent, daysEnrolled }`, `daysAbsent` is `null` if only a percent was given |
@@ -73,17 +77,21 @@ assumes graded work is spread evenly over the semester, so say "about".
 
 Urgency comes from the chance of failing at least one class.
 
-1. Early in a semester a mark rests on little work, so each one is first pulled
+1. Where marks start over each grading period, a class's mark is the average of
+   its periods, as it will be at the end of the semester. The current one counts
+   for less until 15 school days are behind it. If the earlier ones are not
+   known, the current mark is treated like one that early in a semester.
+2. Early in a semester a mark rests on little work, so each one is first pulled
    toward the student's usual level: the average of their marks and last year's
    GPA, or last semester's marks without one, less 5 points for each class failed
    last semester. If they had the same class last semester, its mark then is half
    of what is usual there. The pull is strong in the first weeks and small after
    midterm. Absences take a little off. A class with no mark yet stands at the
    usual level and counts for less as the semester goes on.
-2. The result is compared with how far marks still tend to move in the time left.
+3. The result is compared with how far marks still tend to move in the time left.
    Three points above passing is precarious in week three and fairly safe in the
    last week. This gives a chance of failing each class.
-3. The classes are combined into the chance of passing all of them.
+4. The classes are combined into the chance of passing all of them.
 
 A worse record never makes a student less urgent, with one exception. A mark
 under 20, when the student is mostly passing, is often a mistake or work not
@@ -98,7 +106,7 @@ Each row compares the list with what a counselor can do without this tool:
 students sorted by GPA before the first marks, and after that the students
 failing the most classes first, then the lowest mark.
 
-| When | Real records | Ranked above, simple list | Version 6 | List of 20%, simple list | Version 6 |
+| When | Real records | Ranked above, simple list | This list | List of 20%, simple list | This list |
 | --- | --- | --- | --- | --- | --- |
 | Before the first mark | China | 87.3% | 89.2% | 87.8% | 89.4% |
 | August 30 to October 16 | China | 87.7% | 91.3% | 79.8% | 85.1% |
@@ -110,9 +118,11 @@ failing the most classes first, then the lowest mark.
 ahead of one who did not. "List of 20%" is the share of the first 20% of
 students who went on to fail one. China is 1,386 students at a high school in
 Ningbo, set aside while the settings were chosen. The August to October row is
-733 of its seniors, from both halves of the records. Results are averaged over
-passing marks of 60, 65, 70 and 75, to stand for schools where fewer or more
-students fail. Portugal is 662 students at two high schools.
+1,120 of its seniors (387 to 733 for each passing mark), from both halves of the
+records. Results are averaged over passing marks of 60, 65, 70 and 75, to stand
+for schools where fewer or more students fail. Portugal is 662 students at two
+high schools. These are results of version 6. Version 7 gives the same ones,
+because it only changes what happens where marks start over.
 
 * **Trained models did no better.** Trained on the Chinese school's own records
   and tried on students or semesters they had not seen, they reached 88.7%
@@ -144,6 +154,26 @@ ones were published for a [data visualization
 contest](https://github.com/yxq903/SHUZHI-DataVisualization). No records are kept
 in this repository.
 
+## Schools that start marks over
+
+Many US high schools start marks from zero every quarter or six weeks and average
+the periods, often with an exam. [Plano, Texas](https://www.pisd.edu/Page/32402),
+counts each nine weeks for 40% and the exam for 20%. The mark in the gradebook
+then covers only the current period. Up to version 6 it was taken for the whole
+semester, which put many of the wrong students first after every restart. No real
+records from such a school were found, so this was tested on 120 made-up ones,
+which were not used to set anything:
+
+| School days since marks started over | 2 | 5 | 10 | 20 | 30 |
+| --- | --- | --- | --- | --- | --- |
+| Ranked above, version 6 | 83.9% | 88.0% | 90.8% | 92.9% | 92.2% |
+| Version 7, earlier marks not known | 88.2% | 90.8% | 92.4% | 93.9% | 93.8% |
+| Version 7, with the marks before the restart | 94.2% | 94.9% | 95.8% | 96.9% | 97.5% |
+
+The earlier marks came from a file opened up to a week before the restart, so they
+do not have to be the final ones. A school's own semester column works as well,
+passed as an ordinary `mark`.
+
 ## Kept places
 
 Students failing three or more classes would otherwise fill most of a short
@@ -153,6 +183,11 @@ exactly one class who need an average of 95 or less to pass it. When this was
 added (version 3), it listed 61% of such students who went on to fail on made-up
 schools, up from 38%, while the share of listed students who went on to fail fell
 from 83% to 78%.
+
+Over a whole semester the kept places pay off. In 60 made-up schools with 350
+students and ten check-ins a week, they raised the share of failing students seen
+at least once from 58% to 66%. For those who failed just one class it went from
+32% to 56%, and for those who failed three or more from 88% to 80%.
 
 One result is that a student who starts failing a second class can move down
 the list, because the kept places are no longer for them. Their `score` still

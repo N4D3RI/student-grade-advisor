@@ -3,7 +3,9 @@
 
 const classes = (n) => `${n} ${n === 1 ? "class" : "classes"}`;
 export const markText = (mark) => (mark === null ? "No grade" : typeof mark === "number" ? `${mark}%` : mark);
-const list = (courses) => courses.map((c) => `${c.name} (${markText(c.mark)})`).join(", ");
+// Where grades start over each quarter, the mark is the semester so far, and `periods` has its parts.
+const classText = ({ name, mark, periods }) => `${name} (${markText(mark)}${periods?.some((p) => p !== mark) ? `, from ${periods.map(markText).join(" and ")}` : ""})`;
+const list = (courses) => courses.map(classText).join(", ");
 
 export function absenceText({ rate, daysAbsent, daysEnrolled }) {
   if (rate === null) return "No attendance in these records";

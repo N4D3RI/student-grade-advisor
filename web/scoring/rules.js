@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "6",
+  version: "7",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -35,6 +35,10 @@ export const RULESET = {
     // be a typing mistake or missing work entered as zero. The counselor is
     // asked to check it, and until then it counts for less (see doubt below).
     checkBelow: 20,
+    // Where marks start over every quarter or six weeks, the current mark counts
+    // as much as a finished one after this many school days, and less before.
+    // From made-up schools, where 10 to 20 did about equally well.
+    fullPeriodDays: 15,
     // Places on the check-in list kept for students failing exactly one class
     // they can still pass, who are otherwise crowded out by students failing
     // three or more. The share was chosen by the project's owner from tests on

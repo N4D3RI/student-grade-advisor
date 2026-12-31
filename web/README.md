@@ -25,6 +25,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * Anything unreadable is treated as unknown and listed for the counselor. It never becomes a zero.
 * Attendance should cover this semester only. If it covers far more days than the semester has had so far, the share of days missed is still used, and the counselor is told.
 * How far into the semester it is comes from the days enrolled, or from the counselor. Without either it is worked out from the dates, assuming a start in late August or late January.
+* Some schools start grades over every quarter or six weeks. When newer records show it, the site says so, and grades from before the restart keep counting toward the semester. The counselor can undo that or enter the day. A column with the grade for the semester so far works best, if the school has one.
 * GPA before this semester (on a 4 point scale), last semester's class grades, and the number of classes failed last semester, if a file has them. They are optional and help most early in the semester. Last semester's grades can be a column next to this semester's or a file of their own, with that column chosen as "Grade last semester".
 * When the work file has records from the end of last term, those grades and results are used for whatever the files leave out.
 * Excel workbooks, daily attendance rows and one column per class are not read yet.
@@ -42,6 +43,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 | --- | --- |
 | `js/csv.js`, `js/columns.js`, `js/roster.js` | Read files, match columns, build one entry per student |
 | [`scoring/`](scoring/README.md) | Decide who shows warning signs. Replaceable, and never given a name |
+| `js/periods.js` | Notice when grades started over, and find what each class stood at before |
 | `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
 | `js/changes.js` | Compare with earlier records: newly failing, slipping, recovering |
 | `js/results.js` | F grades and absences before and after help |
@@ -55,6 +57,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * **Grades to check first** lists every grade under 20% whose student is mostly passing, because it may be a typing mistake or work not entered yet. It counts for less until the counselor answers. "It is right" makes that class count in full for the rest of the term. "It is a mistake" leaves the grade out until a different one comes in. Both can be undone on the student's page.
 * **This week** takes the scoring order as it is (which keeps 3 of every 10 places for students failing just one class) and shows as many students as the counselor asks for. A student who has been seen steps aside so the next one gets a turn. With newer records they come back after six weeks, sooner if they are failing another class, and also sooner when places are left over. In 60 made-up schools with 350 students, ten check-ins a week reached 66% of the students who went on to fail a class, half of all of them by midterm. When students came back with every new file, as they did at first, the same few names filled the list and it reached 32%. Six weeks is a judgment call.
 * **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
+* **Grades that start over.** From the 28th school day on, two files in a row are compared. When a tenth of the earlier grades are blank, or the middle grade moved by more points than added work explains, the site takes the day halfway between the files as a restart and tells the counselor. In 100 made-up schools it missed 2% of restarts when files were at most two weeks apart, and saw one that was not there in 0.2% of comparisons. The last grades before the restart then stand for how that period ended. Changes and results compare the grade for the semester so far.
 * **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
 
 ## Testing it on a past semester
@@ -66,6 +69,8 @@ Nothing is saved or sent. "Copy totals" gives counts with no names or IDs, leave
 ## The work file
 
 JSON with `format`, `formatVersion`, `perWeek`, `roster`, `rules` and `records`. `rules` holds each set of scoring rules once, and a prediction gives its position there. Version 1 files, which repeated the rules in every prediction, still open. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first put on the weekly list or opened.
+
+`roster.settings.restarts` lists the days grades started over this term, and `restartsKnown` says whether the counselor confirmed them. In a prediction, `periodDays` counts the school days since the last one, and a class's `earlier` holds its grades from before.
 
 | Type | What it holds |
 | --- | --- |

@@ -6,6 +6,7 @@ import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
+import { mayHaveStartedOver, periodDays, restartSince, restartsOf, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
@@ -180,13 +181,13 @@ function check(texts, sample) {
   pending = {
     sample,
     tables: texts.map((t) => readTable(t.name, t.text)),
-    settings: { term: sameTerm ? before.term : termOf(today()), termEnds: sameTerm ? before.termEnds : "", recordsDate: today(), passingMark: before?.passingMark ?? 60, schoolDays: null },
+    settings: { term: sameTerm ? before.term : termOf(today()), termEnds: sameTerm ? before.termEnds : "", recordsDate: today(), passingMark: before?.passingMark ?? 60, schoolDays: null, restarts: sameTerm ? restartsOf(before) : [], restartsKnown: sameTerm ? before.restartsKnown === true : false },
   };
   show({ page: "check" });
 }
 
 function scoreRoster({ students, settings }, listLength) {
-  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: settings.termDays ?? null, listLength };
+  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: settings.termDays ?? null, periodDays: periodDays(settings), listLength };
   return scoreAll(students.map(forScoring), context, RULESET);
 }
 
@@ -195,6 +196,13 @@ function score(roster) {
   state.scorer = scored.scorer;
   state.results = new Map(scored.results.map((r) => [r.studentId, r]));
   return scored;
+}
+
+// Notes when the newest records show that grades started over. The page says so, with a way to undo it.
+function noteRestart(roster) {
+  const { settings } = roster;
+  const since = restartSince(log.lastBefore(state.records, settings), roster);
+  if (since) Object.assign(settings, { restarts: withRestart(restartsOf(settings), since), restartsKnown: false });
 }
 
 function record() {
@@ -406,12 +414,15 @@ function checkPage() {
     daysHint.textContent = guess && !days.hidden ? `Going by these dates, about ${guess} school days have passed. Enter the number if you know it. An early grade counts for less than a late one.` : "";
   }
   showDays();
+  const restarts = restartsOf(settings);
+  const startedOver = h("input", { type: "date", value: restarts.at(-1) ?? "", onchange: (e) => Object.assign(settings, { restarts: withRestart(restarts, e.target.value), restartsKnown: true }) });
 
   const confirm = () => {
     try {
       const problems = mappingProblems(tables, settings);
       if (!settings.recordsDate) problems.push("Enter the date the records are from.");
       if (!settings.term) problems.push("Enter the semester or term.");
+      if (restartsOf(settings).at(-1) > settings.recordsDate) problems.push("Grades cannot have started over after the date of these records.");
       for (const t of finals ?? []) if (t.mapping.studentId < 0 || t.mapping.grade < 0) problems.push(`${t.name}: choose the student ID and the final grade.`);
       if (!(settings.passingMark > 0 && settings.passingMark <= 100)) problems.push("Enter a lowest passing grade from 1 to 100.");
       if (problems.length) throw new FileProblem(problems.join(" "));
@@ -425,6 +436,7 @@ function checkPage() {
       state = { ...start(), records, sample: pending.sample, unsaved: state.unsaved, perWeek: state.perWeek };
       if (state.sample && !records.length) addSampleHistory(settings);
       state.roster = roster;
+      noteRestart(roster);
       record();
       pending = null;
       show({ page: "week" });
@@ -455,9 +467,11 @@ function checkPage() {
       !finals && field("Semester or term", input("term", { type: "text", maxLength: 60 })),
       field("Last day of the term (optional)", input("termEnds", { type: "date" })),
       days,
+      field("Grades started over on (optional)", startedOver),
     ),
     daysHint,
     h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
+    h("p", { className: "small soft" }, "Some schools start grades from zero every quarter or six weeks. If yours does, and these grades cover only the current one, enter the day it began."),
     h("div", { className: "row" }, button(finals ? "Show how it did" : "Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
       show({ page: finals ? "test" : state.roster ? "week" : "start" });
@@ -468,6 +482,39 @@ function checkPage() {
 const trialNotice = () =>
   state.scorer.status !== "active" &&
   h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from high schools in China and Portugal, but have not been tested on a US school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+
+// Schools that grade by quarter start grades over partway through the semester. Taking a few days of
+// grades for the whole semester would put the wrong students first, so the counselor is told or asked.
+function restartNotice() {
+  const { roster } = state;
+  const { settings } = roster;
+  if (settings.restartsKnown) return null;
+  const answer = (restarts, message) => {
+    Object.assign(settings, { restarts, restartsKnown: true });
+    record();
+    state.unsaved = true;
+    show({ page: "week" }, { push: false, keepPlace: true });
+    say(message);
+  };
+  const since = restartsOf(settings).at(-1);
+  const earlier = restartsOf(settings).slice(0, -1);
+  if (since) {
+    return h("div", { className: "notice" },
+      h("p", {}, h("strong", {}, `Grades seem to have started over around ${niceDate(since)}. `), "Many of them jumped or went blank since your last records, as they do at schools that grade by quarter or six weeks. Grades from before then still count toward the semester."),
+      h("div", { className: "row" }, button("That is right", () => answer(restartsOf(settings), "Thank you.")), button("They did not start over", () => answer(earlier, "Changed. These grades now count for the whole semester."))),
+    );
+  }
+  if (!mayHaveStartedOver(roster)) return null;
+  const date = h("input", { type: "date", max: settings.recordsDate, required: true });
+  const use = (event) => {
+    event.preventDefault();
+    answer(withRestart([], date.value), "Changed. These grades now count from that day.");
+  };
+  return h("div", { className: "notice" },
+    h("p", {}, h("strong", {}, "Did grades start over lately? "), "Many are blank for this point in the semester. If your school starts grades from zero each quarter or six weeks, enter the day it began."),
+    h("form", { onsubmit: use }, h("div", { className: "row" }, field("Grades started over on", date), h("button", { type: "submit" }, "Use this day"), button("They did not start over", () => answer([], "Thank you.")))),
+  );
+}
 
 // Records what the counselor found out about one grade, then scores again.
 function recordCheck(student, course, verdict) {
@@ -577,6 +624,7 @@ function weekPage() {
     h("p", { className: "soft" }, `Week of ${niceDate(weekStart(today()))}.${seen ? ` ${seen} of ${plan.chosen.length} seen.` : ""}`),
     since && h("p", { className: "soft" }, `Since ${niceDate(since)}: ${Object.entries(CHANGES).map(([kind, title]) => `${[...byStudent.values()].filter((c) => c.kind === kind).length} ${title.toLowerCase()}`).join(", ")}.`),
     trialNotice(),
+    restartNotice(),
     ...fileNotices(),
     gradesToCheck(all),
     h("div", { className: "fields" }, field("Students I can see in a week", perWeek)),
@@ -720,6 +768,11 @@ function studentPage(index) {
     return verdict && h("span", { className: "small soft" }, verdict === "right" ? "You said this is right. " : "You said this is a mistake. ", button("Undo", () => recordCheck(student, course, "undone"), "link"), " ");
   };
 
+  const earlierNote = ({ name }) => {
+    const earlier = prediction?.inputs.courses.find((c) => c.name === name)?.earlier;
+    return earlier && h("span", { className: "small soft" }, `${earlier.map(markText).join(", ")} before grades started over. `);
+  };
+
   const daysEnrolled = student.daysEnrolled ?? settings.schoolDays;
   return [
     button("Back", () => history.back(), "link"),
@@ -754,7 +807,7 @@ function studentPage(index) {
     })),
     h("h2", {}, "Records"),
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
-    student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), markText(c.mark)))))),
+    student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), earlierNote(c), markText(c.mark)))))),
     student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this semester: ${student.prior.gpa}`),
     lastGrades.length > 0 && h("p", { className: "after" }, `Grades last semester: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
     h("h2", {}, "How the term ended"),
