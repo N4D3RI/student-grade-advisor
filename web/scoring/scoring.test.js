@@ -201,6 +201,45 @@ test("the counselor sets the list length", () => {
   for (const bad of [0, -1, 2.5, "10"]) assert.throws(() => both(many, { listLength: bad }), /listLength/);
 });
 
+const many = (n, marks) => Array.from({ length: n }, (_, i) => ({ courses: marks(i).map((mark) => course(mark)) }));
+
+test("3 of every 10 places go to students failing one class they can still pass", () => {
+  const several = many(20, (i) => [30 + i, 32, 34]);
+  const single = many(10, (i) => [50 + i / 2, 90, 92]);
+  const { results } = both([...several, ...single], { listLength: 10 });
+  const place = new Map(results.map((r, i) => [r.order, i]));
+  assert.equal(place.size, 30, "every place is used once");
+  for (let cut = 1; cut <= 30; cut++) {
+    const singles = Array.from({ length: cut }, (_, k) => place.get(k + 1)).filter((i) => i >= 20).length;
+    assert.ok(singles >= Math.min(10, Math.floor(0.3 * cut + 1e-9)), `first ${cut}`);
+  }
+  assert.equal(results.filter((r) => r.flagged).length, 10);
+  assert.deepEqual(results.filter((r) => r.flagged && r.keptPlace).map((r) => r.order), [4, 7, 10]);
+  // Within each group the most urgent still comes first.
+  for (const group of [results.slice(0, 20), results.slice(20)]) {
+    const byOrder = [...group].sort((a, b) => a.order - b.order).map((r) => r.score);
+    assert.deepEqual(byOrder, [...byOrder].sort((a, b) => b - a));
+  }
+});
+
+test("kept places skip classes out of reach, and are not used when not needed", () => {
+  const late = { schoolDaysElapsed: 80, listLength: 10 };
+  const several = many(12, (i) => [30 + i, 32, 34]);
+  const lost = both([...several, { daysEnrolled: 80, courses: [course(40), course(90)] }], late).results.at(-1);
+  assert.equal(lost.keptPlace, false);
+  assert.equal(lost.order, 13);
+  const letters = both([...several, { courses: [course("F"), course("A")] }], { listLength: 10 }).results.at(-1);
+  assert.equal(letters.order, 4, "a letter cannot show it is out of reach");
+  const onlySingles = both(many(10, (i) => [50 + i / 2, 90])).results;
+  assert.deepEqual(onlySingles.map((r) => r.order), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.ok(onlySingles.every((r) => !r.keptPlace));
+});
+
+test("students tied for a kept place get it together", () => {
+  const { results } = both([...many(12, (i) => [30 + i, 32, 34]), ...many(2, () => [55, 90])], { listLength: 4 });
+  assert.deepEqual(results.slice(-2).map((r) => [r.order, r.flagged, r.keptPlace]), [[4, true, true], [4, true, true]]);
+});
+
 test("attendance is its own list", () => {
   const { results } = both([
     { daysAbsent: 6 }, { daysAbsent: 9, courses: [course(40)] }, { daysAbsent: 0, courses: [course(45)] },

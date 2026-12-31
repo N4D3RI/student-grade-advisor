@@ -15,7 +15,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "2",
+  version: "3",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -29,6 +29,12 @@ export const RULESET = {
     termDays: 90,
     // Guess: list this share of students when the counselor has not chosen.
     listShare: 0.1,
+    // Places on the check-in list kept for students failing exactly one class
+    // they can still pass, who are otherwise crowded out by students failing
+    // three or more. The share was chosen by the project's owner from tests on
+    // made-up schools. "Can still pass" means needing no more than this
+    // average on the remaining work, which is a guess.
+    oneClass: { share: 0.3, maxNeeded: 95 },
     // How the check-in list is ordered. All in grade points. These were picked
     // on made-up schools, so real records should replace them. See urgency()
     // in score.js.
