@@ -199,7 +199,7 @@ export function addOutcome(records, { studentId, term, termEnds, result, courses
   records.push({ ...stamp("outcome"), supersedes, term, periodEnd: termEnds || null, studentId, target: prediction?.target ?? null, result, coursesFailed, coursesTaken, source: "counselor" });
 }
 
-export function toWorkFile({ roster, records, sample, perWeek }) {
+export function toWorkFile({ roster, records, sample, perWeek, learned = null }) {
   // Each set of rules is written once, and predictions give its position in the list.
   const rules = [];
   const position = new Map();
@@ -212,7 +212,7 @@ export function toWorkFile({ roster, records, sample, perWeek }) {
     return position.get(set);
   };
   const lean = records.map((r) => (r.type === "prediction" ? { ...r, rules: place(r.rules) } : r));
-  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, perWeek, roster, rules, records: lean });
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, perWeek, learned, roster, rules, records: lean });
 }
 
 export function fromWorkFile(text) {
@@ -224,7 +224,8 @@ export function fromWorkFile(text) {
   }
   if (data?.format !== FORMAT) throw new FileProblem("This is not a work file saved from this site.");
   if (data.formatVersion !== FORMAT_VERSION && data.formatVersion !== 1) throw new FileProblem("This work file was saved by a different version of the site and cannot be opened here.");
-  if (!validRoster(data.roster) || !Array.isArray(data.records) || !data.records.every(validRecord)) {
+  const learned = data.learned ?? null;
+  if (!validRoster(data.roster) || !Array.isArray(data.records) || !data.records.every(validRecord) || !(learned === null || validLearned(learned))) {
     throw new FileProblem("This saved work file is damaged and could not be opened.");
   }
   for (const r of data.records) {
@@ -232,15 +233,29 @@ export function fromWorkFile(text) {
     r.rules = data.rules?.[r.rules];
     if (!r.rules) throw new FileProblem("This saved work file is damaged and could not be opened.");
   }
-  return { roster: data.roster, records: data.records, sample: data.sample === true, perWeek: validPerWeek(data.perWeek) ? data.perWeek : PER_WEEK };
+  return { roster: data.roster, records: data.records, sample: data.sample === true, perWeek: validPerWeek(data.perWeek) ? data.perWeek : PER_WEEK, learned };
 }
 
 const text = (...values) => values.every((v) => typeof v === "string");
+const number = (...values) => values.every(Number.isFinite);
 const numberOrNull = (...values) => values.every((v) => v === null || Number.isFinite(v));
 const validMark = (mark) => text(mark) || numberOrNull(mark);
 const validCourse = (c) => text(c?.name) && validMark(c.mark) && (c.earlier === undefined || (Array.isArray(c.earlier) && c.earlier.every(validMark)));
 const validFacts = (s) =>
   text(s?.studentId) && numberOrNull(s.gradeLevel, s.daysEnrolled, s.daysAbsent, s.attendanceRate) && Array.isArray(s.courses) && s.courses.every(validCourse);
+
+// What learnFrom() in learning.js returned.
+function validLearned({ version, from, higher, sharper, together, tested: t, used }) {
+  return (
+    text(version, t?.name) &&
+    Array.isArray(from) &&
+    text(...from) &&
+    number(higher, sharper, together, t.students, t.failed, t.gain, t.error) &&
+    [t.before, t.after].every((x) => number(x?.expected, x?.named, x?.right) && numberOrNull(x.f1)) &&
+    typeof used === "boolean" &&
+    typeof t.better === "boolean"
+  );
+}
 
 function validRoster(r) {
   const s = r?.settings;

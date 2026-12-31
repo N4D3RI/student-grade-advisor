@@ -54,37 +54,37 @@ export function learn(cases) {
   return { higher: round(higher), sharper: round(sharper), together: round(together) };
 }
 
-/** What scoring would have said with these numbers, and how often it was right. */
+/**
+ * What scoring would have said with these numbers, and how often it was right.
+ * It names as many students as it expects to fail, the most likely first.
+ */
 function sayings(cases, learned) {
-  const chances = cases.map(({ classes }) => chanceOfFailing(classes, learned));
-  const named = cases.filter((_, i) => chances[i] >= 0.5); // more likely than not
-  const right = named.filter((c) => c.failed).length;
-  const failed = cases.filter((c) => c.failed).length;
-  return {
-    expected: chances.reduce((sum, chance) => sum + chance, 0),
-    named: named.length,
-    right,
-    f1: named.length + failed === 0 ? null : (2 * right) / (named.length + failed),
-  };
+  const all = cases.map(({ classes, failed }) => ({ chance: chanceOfFailing(classes, learned), failed }))
+    .sort((a, b) => b.chance - a.chance);
+  const expected = all.reduce((sum, { chance }) => sum + chance, 0);
+  const named = Math.round(expected);
+  const failing = (list) => list.filter((c) => c.failed).length;
+  // Students as likely as the last one named count in part.
+  const above = all.filter(({ chance }) => chance > all[named - 1]?.chance);
+  const tied = all.filter(({ chance }) => chance === all[named - 1]?.chance);
+  const right = tied.length === 0 ? 0 : failing(above) + ((named - above.length) * failing(tied)) / tied.length;
+  const failed = failing(all);
+  return { expected, named, right, f1: named + failed === 0 ? null : (2 * right) / (named + failed) };
 }
 
 /**
  * Tries out on another semester what was learned from one. `gain` is how much
- * less surprising the end was for the average student. It is only `better` when
- * that is more than chance would explain (two standard errors).
+ * less surprising the end was for the average student, and `error` its standard
+ * error. It is only `better` when the gain is larger than that, and the number
+ * of students expected to fail came no further from how many did.
  */
 export function tryOut(cases, learned) {
   const gains = cases.map(({ classes, failed }) =>
     surprise(chanceOfFailing(classes), failed) - surprise(chanceOfFailing(classes, learned), failed));
   const gain = gains.reduce((sum, g) => sum + g, 0) / gains.length;
-  const margin = 2 * Math.sqrt(gains.reduce((sum, g) => sum + (g - gain) ** 2, 0) / (gains.length - 1) / gains.length);
-  return {
-    students: cases.length,
-    failed: cases.filter((c) => c.failed).length,
-    before: sayings(cases, NOTHING_LEARNED),
-    after: sayings(cases, learned),
-    gain,
-    margin,
-    better: gain > margin,
-  };
+  const error = Math.sqrt(gains.reduce((sum, g) => sum + (g - gain) ** 2, 0) / (gains.length - 1) / gains.length);
+  const failed = cases.filter((c) => c.failed).length;
+  const [before, after] = [sayings(cases, NOTHING_LEARNED), sayings(cases, learned)];
+  const closer = Math.abs(after.expected - failed) <= Math.abs(before.expected - failed);
+  return { students: cases.length, failed, before, after, gain, error, better: gain > error && closer };
 }

@@ -9,21 +9,22 @@ const DAYS = 74;
 export const DAYS_EARLIER = 15;
 
 // How the same students' classes ended, so that testing a past semester can be tried out. Each
-// grade moves a quarter of the way to the student's average, and up to 12 points either way.
-export function sampleFinals(count) {
-  const rows = sampleFiles({ earlier: true, count })[0].text.trim().split("\n").slice(1).map((line) => line.split(","));
+// grade moves a quarter of the way to the student's average, and up to 12 points either way. At
+// this school grades also go up by 4 points toward the end, which the list can learn.
+export function sampleFinals(count, seed) {
+  const rows = sampleFiles({ earlier: true, count, seed })[0].text.trim().split("\n").slice(1).map((line) => line.split(","));
   const byStudent = Map.groupBy(rows, ([id]) => id);
   const average = (id) => byStudent.get(id).reduce((sum, row) => sum + Number(row[4]), 0) / byStudent.get(id).length;
   const finals = rows.map(([id, name, level, course, mark], k) => {
-    const final = Number(mark) + (average(id) - Number(mark)) / 4 + (((k * 7919) % 25) - 12);
+    const final = Number(mark) + (average(id) - Number(mark)) / 4 + (((k * 7919) % 25) - 12) + 3;
     return [id, name, level, course, Math.min(100, Math.max(0, Math.round(final)))].join(",");
   });
   return [{ name: "made-up-final-grades.csv", text: ["Student ID,Student Name,Grade Level,Course,Final Grade", ...finals].join("\n") + "\n" }];
 }
 
 // `earlier` gives the same students three weeks before, so there is something to compare.
-export function sampleFiles({ earlier = false, count = 60 } = {}) {
-  let seed = 20261;
+// Another `seed` gives other students.
+export function sampleFiles({ earlier = false, count = 60, seed = 20261 } = {}) {
   const random = () => {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;

@@ -43,6 +43,9 @@ cover the whole semester. `periodOver: true` says the marks are the final ones o
 a grading period that is over, and no longer work in progress. `listLength` is how
 many students the counselor wants to see, a tenth of the file if `null`.
 
+`learn.js` learns from semesters that are over how sure this can be at one school,
+see [Learning from past semesters](#learning-from-past-semesters).
+
 There are two lists. The **check-in list** holds students with a sign in their
 grades, most urgent first, with 3 of every 10 places kept for students failing
 just one class. It can also start with the students help could still change the
@@ -238,6 +241,57 @@ Students marked `beyond` are at least 90% likely to fail something even with tho
 federal [guide on dropout
 prevention](https://ies.ed.gov/ncee/WWC/PracticeGuide/24) asks for something else
 for them: intensive, individual support from one adult who follows them closely.
+
+## Learning from past semesters
+
+The chance behind `score` puts students in a good order, but it is often wrong
+about how many will fail. Marks may end higher at one school than at another, or
+move less. `learn.js` finds three numbers from a semester that is over: how much
+higher marks end than expected, how much less they move, and how much a student's
+classes go well or badly together. Each starts from "as expected" and needs clear
+evidence to move, so a small school does not jump to conclusions.
+
+```js
+import { learn, tryOut } from "./learn.js";
+import { outlookOf } from "./score.js";
+
+// One case for each student, from partway through a semester that is over.
+const cases = [{ classes: outlookOf(student, context, RULESET), failed: true }];
+const learned = learn(olderSemester); // { higher, sharper, together }
+const { before, after, better } = tryOut(newerSemester, learned);
+```
+
+These numbers never change `score`, `reach` or the order. They say how many
+students to expect to fail, and those are the most likely ones first. Tested on
+semesters that nothing had been learned from:
+
+| | Off in the number who fail, before | After learning | F1, before | After |
+| --- | --- | --- | --- | --- |
+| Brazil, 19 groups of schools, first to second semester | 55% | 30% | 73.6% | 77.6% |
+| China, 32 pairs of semesters | 45% | 14% | 70.1% | 72.0% |
+| Open University, 18 pairs of course years | 15% | 5% | 79.2% | 81.1% |
+| Made-up US schools with 300 to 900 students, midterm | 18% | 4% | 79.0% | 83.1% |
+| Made-up US schools with 100 to 250 students, midterm | 24% | 8% | 80.0% | 82.6% |
+
+"Off" is the error in the middle case. None of these students were used to choose
+the method. The [Open University records](https://analyse.kmi.open.ac.uk/open-dataset)
+are from distance courses for adults, and only show whether this works somewhere
+very different.
+
+**It has to win first.** What was learned from the older semesters is tried out
+on the newest one. It is `better` when the ends were less surprising by more than
+one standard error, and the expected number came closer. In 188 other made-up
+schools it won at 76 of 100 larger and 50 of 88 small ones. Over all of them the
+number was then off by 5% and 11% on average at midterm, against 29% without
+learning. In 2 of the 188 it was clearly further off than before.
+
+* **In the first weeks** what was learned at midterm still gives a closer number,
+  but it is too sure of itself in up to one school of ten.
+* **It cannot foresee change.** In China, where exams differ from one semester to
+  the next, the chance fitted worse in 10 of the 32 cases, even though the number
+  was mostly closer.
+* **Learning a better order did not work.** Trained on one school's own past
+  semesters, even good models ranked students no better than these rules.
 
 ## Kept places
 

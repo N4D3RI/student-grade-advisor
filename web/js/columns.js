@@ -152,6 +152,9 @@ function periodRows(table) {
   return all.reduce((sum, p) => sum + p.rows, 0) > other ? all : [];
 }
 
+// Whether a file has the grades of more than one semester, so that more than one can be tested.
+export const hasSemesters = (table) => planPeriods(table.mapping.period >= 0 ? periodRows(table) : periodColumns(table)).terms > 1;
+
 // Works out which grades are the newest, and where the ones from before are. `when` has the date of
 // the records, `over` for a semester that has ended, and `final` for the file with its final grades.
 // `now` is the column or the period the counselor chose for the newest grades.

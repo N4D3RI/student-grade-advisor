@@ -71,13 +71,16 @@ test("learning: what was learned is only better when it does better on another s
   assert.equal(tryOut(school(truth, 500, 4), NOTHING_LEARNED).better, false);
 });
 
-test("learning: counts who it named, how many of them failed, and F1", () => {
-  const sure = (failed) => ({ classes: [one(-9)], failed });
-  const safe = (failed) => ({ classes: [one(9)], failed });
+test("learning: names as many as it expects, and counts how many of them failed", () => {
+  const seen = (x, failed) => ({ classes: [one(x)], failed });
+  const [sure, safe] = [-9, 9];
   // Names 4, of whom 3 fail, and misses 1.
-  const { students, failed, before } = tryOut([sure(true), sure(true), sure(true), sure(false), safe(true), safe(false), safe(false)], NOTHING_LEARNED);
+  const { students, failed, before } = tryOut([seen(sure, true), seen(sure, true), seen(sure, true), seen(-8, false), seen(safe, true), seen(safe, false), seen(safe, false)], NOTHING_LEARNED);
   assert.deepEqual([students, failed, before.named, before.right], [7, 4, 4, 3]);
   assert.equal(before.f1, 0.75);
   near(before.expected, 4, 0.01);
-  assert.equal(tryOut([safe(false), safe(false)], NOTHING_LEARNED).before.f1, null);
+  // Four students with an even chance: it names 2 of them, and cannot say which.
+  const even = tryOut([seen(0, true), seen(0, false), seen(0, false), seen(0, false)], NOTHING_LEARNED).before;
+  assert.deepEqual([even.named, even.right], [2, 0.5]);
+  assert.equal(tryOut([seen(safe, false), seen(safe, false)], NOTHING_LEARNED).before.f1, null);
 });

@@ -4,9 +4,10 @@
 import { BEYOND, absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
-import { FIELDS, mappingProblems, needsSchoolDays, readTable, readTables, usePeriods } from "./columns.js";
+import { FIELDS, hasSemesters, mappingProblems, needsSchoolDays, readTable, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
+import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, withSemester } from "./learning.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
@@ -35,12 +36,12 @@ const FIRST = { score: "the most urgent come first", reach: "those a check-in co
 const MB = 1024 * 1024;
 const largest = (name) => (name.toLowerCase().endsWith(".json") ? 200 : 20);
 
-const start = () => ({ roster: null, records: [], results: new Map(), changes: null, scorer: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
+const start = () => ({ roster: null, records: [], results: new Map(), changes: null, scorer: null, learned: null, expected: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
 let state = start();
 // Files waiting on the column check. They replace nothing until that page is confirmed.
 let pending = null;
-// A test on a past semester. It never touches the current work and is not saved.
-let test = { files: [], finals: [], done: null };
+// A test on a past semester. Only what is learned from two of them is kept with the current work.
+let test = { files: [], finals: [], done: null, semesters: [], sample: false };
 
 const $ = (id) => document.getElementById(id);
 
@@ -60,6 +61,7 @@ const select = (props, options, value) =>
   h("select", props, options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(value) }, text)));
 const button = (text, onclick, className = "") => h("button", { type: "button", onclick, className }, text);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const listed = (names) => [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
 
 function today(daysAgo = 0) {
   const d = new Date();
@@ -172,7 +174,7 @@ async function open(files) {
     const saved = texts.filter((t) => t.name.toLowerCase().endsWith(".json"));
     if (saved.length) {
       if (texts.length > 1) throw new FileProblem("Open a saved work file by itself.");
-      if (state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work before opening another work file.");
+      if (state.roster && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work before opening another work file.");
       openWork(saved[0].text);
     } else {
       check(texts, false);
@@ -184,7 +186,9 @@ async function open(files) {
 
 function openWork(text) {
   const work = log.fromWorkFile(text);
-  state = { ...start(), ...work };
+  // What was learned just before opening this file is newer than what the file has.
+  const { learned } = !state.roster && state.sample === work.sample ? state : start();
+  state = { ...start(), ...work, ...(learned && { learned, unsaved: true }) };
   // Adds nothing unless the rules have changed since the file was saved.
   record();
   show({ page: "week" });
@@ -246,6 +250,7 @@ function record() {
   const roster = log.forThisTerm(state.roster, state.records);
   log.addPredictions(state.records, roster, score(roster));
   state.changes = allChanges(state.records, roster);
+  state.expected = isUsed(state.learned) ? expectedToFail(roster, state.learned) : null;
 }
 
 // Gives the made-up students a past: records from three weeks ago, and some help since.
@@ -297,7 +302,7 @@ function startPage() {
     h("div", { className: "row" }, filePicker("Open files", "main"), button("Try it with made-up students", () => check(sampleFiles(), true))),
     h("p", { className: "soft" }, "You can choose more than one file at once, or drop them here. Excel (.xlsx) and CSV files both work. To carry on from last time, open the work file you saved."),
     h("h2", {}, "Test it on a semester that is over"),
-    h("p", {}, "See how many of the students who failed a class the list would have named, using a past semester at your own school."),
+    h("p", {}, "See how many of the students who failed a class the list would have named, using a past semester at your own school. With two past semesters, it also learns how many to expect this semester."),
     h("div", { className: "row" }, button("Test a past semester", () => show({ page: "test" }))),
     h("h2", {}, "Student records stay on this computer"),
     h("p", {}, "Files are read inside your browser and are not sent anywhere. Nothing is kept after you close the page unless you save it yourself. Check with your school before using real records."),
@@ -332,11 +337,15 @@ function testPage() {
     matchPeriods();
     show({ page: "check" });
   };
-  const madeUp = () => next(...[sampleFiles({ earlier: true, count: 400 }), sampleFinals(400)].map((files) => files.map((f) => readTable(f.name, f.text))), { recordsDate: today(21) }, true);
+  // The second time, the students of the semester before.
+  const madeUp = () => {
+    const [seed, date] = test.sample && test.semesters.length ? [777, today(211)] : [undefined, today(21)];
+    next(...[sampleFiles({ earlier: true, count: 400, seed }), sampleFinals(400, seed)].map((files) => files.map((f) => readTable(f.name, f.text))), { recordsDate: date }, true);
+  };
   return [
     button("Back", () => history.back(), "link"),
     h("h1", {}, "Test the list on a semester that is over"),
-    h("p", {}, "You need two exports from the same semester. The list is worked out from the first one only, then compared with the second. Nothing is saved, and the files stay on this computer."),
+    h("p", {}, "You need two exports from the same semester. The list is worked out from the first one only, then compared with the second. The files stay on this computer, and no student in them is saved."),
     h("h2", {}, "1. Grades from partway through"),
     h("p", {}, "For example, first quarter or progress report grades. Add attendance for the same days, and last year's GPA, if you have them."),
     h("div", { className: "row" }, filePicker("Choose files", "", pick("files"))),
@@ -345,6 +354,7 @@ function testPage() {
     h("p", {}, "The grade each class ended with. It can be the same file. One export with every quarter and semester grade of a past year is enough for both steps."),
     h("div", { className: "row" }, filePicker("Choose files", "", pick("finals"))),
     chosen("finals"),
+    test.semesters.length > 0 && bothSemesters() && h("p", { className: "soft" }, "These files have both semesters. To test the other one, press Continue and enter a date from it."),
     h("div", { className: "row after" }, button("Continue", () => (test.files.length && test.finals.length ? next(test.files, test.finals, {}, false) : problem(new FileProblem("Choose both sets of files first."))), "main"), button("Try it with made-up students", madeUp)),
   ];
 }
@@ -355,13 +365,61 @@ const VERDICT = {
   worse: "The list did worse than sorting by number of Fs",
 };
 
+const headings = (...names) => h("thead", {}, h("tr", {}, names.map((n) => h("th", { scope: "col" }, n))));
+const line = (name, ...values) => h("tr", {}, h("th", { scope: "row" }, name), values.map((v) => h("td", {}, v)));
+
+// Files with the grades of both semesters stay chosen for the next test.
+const bothSemesters = () => test.files.length > 0 && test.finals.length > 0 && [...test.files, ...test.finals].every(hasSemesters);
+function testAnother() {
+  test = { ...test, ...(!bothSemesters() && { files: [], finals: [] }), done: null };
+  show({ page: "test" });
+}
+
+// What was learned from past semesters. It is used without asking once it has done better on the
+// newest one, so this says so and has a way to undo it.
+function learnedSection(learned, { semesters = [], own = true } = {}) {
+  const more = button(semesters.length ? "Test another semester" : "Test a past semester", testAnother);
+  if (!learned) {
+    const few = semesters.filter((s) => !canTeach(s)).map((s) => s.name);
+    return [
+      h("h2", {}, "Let it learn from your school"),
+      few.length > 0 && h("p", {}, `Too few students failed a class in ${listed(few)} to learn from.`),
+      h("p", {}, `With ${semesters.length ? "one more semester" : "two past semesters"}, it can learn how many of your students to expect to fail a class. It learns from the older one and has to do better on the newer one before anything changes.`),
+      h("div", { className: "row" }, more),
+    ];
+  }
+  const { from, tested: t, used, version } = learned;
+  const sameRules = version === RULESET.version;
+  const outcome = !t.better ? "It did not clearly do better there, so nothing changes."
+    : !own ? "It did better there. Made-up and real students are kept apart, so nothing changes in your open work."
+    : !sameRules ? "It did better there, but the scoring rules have changed since. Test two past semesters again to use it."
+    : !used ? "It did better there, but you turned it off."
+    : `It did better there, so it is used from now on. This week shows how many students to expect to fail a class, and who comes first stays the same.${state.roster ? "" : " Open this semester's records next, and save your work to keep it."}`;
+  const use = () => {
+    learned.used = !used;
+    state.unsaved = true;
+    if (state.roster) record();
+    show(current, { push: false, keepPlace: true });
+    say(used ? "Undone. Nothing it learned is used now." : "It is used again.");
+  };
+  return [
+    h("h2", {}, "What it learned from your school"),
+    h("p", {}, `It learned from ${listed(from)}, and was then tried out on ${t.name}, which it had not seen. ${outcome}`),
+    h("table", { className: "numbers" }, headings(`${t.name}, ${t.failed} students failed a class`, "Before", "After"), h("tbody", {},
+      line("Students it expected to fail", t.before.named, t.after.named),
+      line("Of those, failed a class", Math.round(t.before.right), Math.round(t.after.right)),
+      t.before.f1 !== null && t.after.f1 !== null && line("F1 score", percent(t.before.f1), percent(t.after.f1)),
+    )),
+    h("p", { className: "small soft after" }, "The F1 score counts both kinds of mistake: students it missed, and students it expected to fail who passed. 100% would be no mistakes."),
+    h("div", { className: "row" }, t.better && own && sameRules && button(used ? "Undo" : "Use it", use), more),
+  ];
+}
+
 function testedPage() {
-  const { result: r, settings, has, issues, sample } = test.done;
+  const { result: r, settings, has, issues, sample, learned, own } = test.done;
   const of = (n, total) => `${Math.round(n)} (${percent(Math.round(n) / total)})`;
-  const headings = (...names) => h("thead", {}, h("tr", {}, names.map((n) => h("th", { scope: "col" }, n))));
-  const line = (name, ...values) => h("tr", {}, h("th", { scope: "row" }, name), values.map((v) => h("td", {}, v)));
   const longest = r.lists.at(-1)?.length;
-  const text = backtestText(r, settings, has);
+  const text = backtestText(r, settings, has, learned);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -386,14 +444,12 @@ function testedPage() {
     r.byGrade.length > 1 && h("h2", {}, "By grade level"),
     r.byGrade.length > 1 && h("table", { className: "numbers" }, headings("Grade", "Students", "Failed a class", `Of those, in the first ${longest}`), h("tbody", {}, r.byGrade.map((g) => line(g.level, g.students, g.failed, g.caught)))),
     issueList(issues),
+    ...learnedSection(learned, { semesters: test.semesters, own }),
     // Totals about a handful of students can say too much about one of them.
     r.students >= 30 && h("h2", {}, "Share the totals"),
     r.students >= 30 && h("p", {}, "This list has never been tested at a US high school. If you pass these totals on to the people who maintain it, they can see whether it works at a school like yours. This is all there is in them:"),
     r.students >= 30 && h("pre", {}, text),
-    h("div", { className: "row" }, r.students >= 30 && button("Copy totals", copy, "main"), button("Test another", () => {
-      test = { files: [], finals: [], done: null };
-      show({ page: "test" });
-    })),
+    r.students >= 30 && h("div", { className: "row" }, button("Copy totals", copy, "main")),
   ];
 }
 
@@ -606,9 +662,9 @@ function checkPage() {
       if (finals) return showTest(roster);
       // Made-up and real students never share one work file.
       const mixing = pending.sample !== state.sample;
-      if (mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
-      const records = mixing ? [] : state.records;
-      state = { ...start(), records, sample: pending.sample, unsaved: state.unsaved, perWeek: state.perWeek };
+      if (state.roster && mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
+      const { records, learned, unsaved } = mixing ? start() : state;
+      state = { ...start(), records, learned, sample: pending.sample, unsaved, perWeek: state.perWeek };
       if (state.sample && !records.length) addSampleHistory(settings);
       state.roster = roster;
       if (!newest()) noteRestart(roster);
@@ -624,7 +680,16 @@ function checkPage() {
     const ended = buildRoster(finals.map((t) => ({ ...t, mapping: { ...Object.fromEntries(FIELDS.map((f) => [f.key, -1])), studentId: t.mapping.studentId, course: t.mapping.course, grade: t.mapping.grade, period: t.mapping.period } })), settings);
     const result = backtest(roster, scoreRoster(roster, null), ended);
     if (!result.students) throw new FileProblem("No student is in both sets of files. Check that the student IDs match.");
-    test = { ...test, done: { result, settings: roster.settings, has: roster.has, issues: [...roster.issues, ...ended.issues], sample: pending.sample } };
+    const { sample } = pending;
+    const semesters = withSemester(test.sample === sample ? test.semesters : [], pastSemester(roster, ended));
+    // Made-up students never change real work, or the other way around.
+    const own = !state.roster || state.sample === sample;
+    const learned = learnFrom(semesters, own && state.sample === sample ? state.learned : null);
+    if (learned && own) {
+      Object.assign(state, { learned, sample, unsaved: true });
+      if (state.roster) record();
+    }
+    test = { ...test, semesters, sample, done: { result, settings: roster.settings, has: roster.has, issues: [...roster.issues, ...ended.issues], sample, learned, own } };
     pending = null;
     show({ page: "tested" });
   };
@@ -814,6 +879,7 @@ function weekPage() {
   return [
     h("h1", {}, left ? `${plural(left, "student")} to see this week` : seen ? "You have seen everyone on this week's list" : "No one to see this week"),
     h("p", { className: "soft" }, `Week of ${niceDate(weekStart(today()))}.${seen ? ` ${seen} of ${plan.chosen.length} seen.` : ""}`),
+    state.expected > 0 && h("p", { className: "soft" }, `About ${plural(state.expected, "student")} will fail a class, going by `, button("your past semesters", () => show({ page: "results" }), "link"), "."),
     since && h("p", { className: "soft" }, `Since ${niceDate(since)}: ${Object.entries(CHANGES).map(([kind, title]) => `${[...byStudent.values()].filter((c) => c.kind === kind).length} ${title.toLowerCase()}`).join(", ")}.`),
     trialNotice(),
     restartNotice(),
@@ -838,7 +904,7 @@ function resultsPage() {
   const { fGrades: f, missed: m, students, helped, waiting } = results;
   const known = new Map(entries().map((e) => [e.student.studentId, e]));
   if (!helped) {
-    return [h("h1", {}, `Results for ${term}`), h("p", {}, "Nothing to show yet. Record the help you give on a student's page, then open newer records. This page compares F grades and absences before and after.")];
+    return [h("h1", {}, `Results for ${term}`), h("p", {}, "Nothing to show yet. Record the help you give on a student's page, then open newer records. This page compares F grades and absences before and after."), ...learnedSection(state.learned)];
   }
   const copy = async () => {
     try {
@@ -848,8 +914,6 @@ function resultsPage() {
       say("Your browser did not allow copying.");
     }
   };
-  const headings = (...names) => h("thead", {}, h("tr", {}, names.map((n) => h("th", { scope: "col" }, n))));
-  const line = (name, ...values) => h("tr", {}, h("th", { scope: "row" }, name), values.map((v) => h("td", {}, v)));
   const days = (x) => (x ? percent(x.missed / x.days) : "Not known");
   const byName = students.map((s) => ({ ...s, name: known.get(s.studentId)?.student.name ?? `Student ${s.studentId}` })).sort((a, b) => a.name.localeCompare(b.name));
   return [
@@ -871,6 +935,7 @@ function resultsPage() {
         headings("Student", "F grades", "Days missed"),
         h("tbody", {}, byName.map((s) => line(s.name, s.courses ? `${s.failedBefore} then ${s.failedAfter}` : "Not known", s.absences ? `${days(s.absences.before)} then ${days(s.absences.after)}` : "Not known"))),
       ),
+    ...learnedSection(state.learned),
   ];
 }
 
@@ -982,7 +1047,7 @@ function studentPage(index) {
     change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
     needed.length > 0 && h("h2", {}, "What it takes to pass"),
     needed.length > 0 && h("ul", {}, needed.map((n) => h("li", {}, n))),
-    needed.length > 0 && h("p", { className: "small soft" }, `A rough estimate. It assumes graded work is spread evenly over a semester of about ${settings.termDays ?? RULESET.settings.termDays} school days.`),
+    needed.length > 0 && h("p", { className: "small soft" }, `A rough estimate. It assumes graded work is spread evenly over a semester of about ${settings.termDays ?? RULESET.settings.termDays} school days. A big final exam leaves more to gain than this says.`),
     h("h2", {}, "Suggested next step"),
     h("p", { className: "step" }, nextStep(result)),
     h("h2", {}, "Help given"),
