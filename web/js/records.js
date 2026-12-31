@@ -102,15 +102,16 @@ export function lastBefore(records, { term, recordsDate }) {
 }
 
 // The roster as scoring should see it: with the counselor's answers about very low grades, with
-// grades from before they started over, and with what the work file has from last term, unless
-// the files opened already say it.
+// grades from before they started over, and with what the work file has from last term. Whatever
+// the files opened say themselves comes first.
 // The roster read from the files is left as it was.
 export function forThisTerm(roster, records) {
   const checks = checksIn(records, roster.settings.term);
   const lastTerm = lastTermIn(records, roster.settings);
   const earlierOf = earlierMarks(records, roster.settings);
+  const inFiles = roster.students.some((s) => s.courses.some((c) => c.earlier));
   const checked = (studentId) => (course) => {
-    const earlier = earlierOf(studentId, course.name);
+    const earlier = inFiles ? (course.earlier ?? []) : earlierOf(studentId, course.name);
     const known = { right: { ...course, confirmed: true }, mistake: { ...course, mark: null } }[checkOf(checks, studentId, course)] ?? course;
     return earlier.length ? { ...known, earlier } : known;
   };

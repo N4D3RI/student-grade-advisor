@@ -4,15 +4,16 @@ import { test } from "node:test";
 
 import { checkText, missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
 import { backtest, backtestText, verdict } from "../js/backtest.js";
-import { guessMapping, mappingProblems, readTable } from "../js/columns.js";
+import { guessMapping, mappingProblems, readTable, usePeriods } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
-import { earlierMarks, marksIn, mayHaveStartedOver, periodDays, restartSince, withRestart } from "../js/periods.js";
+import { earlierMarks, guessRestart, marksIn, mayHaveStartedOver, periodDays, restartSince, withRestart } from "../js/periods.js";
 import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
 import { buildRoster, forScoring, guessSchoolDays, weekdaysAfter } from "../js/roster.js";
 import { sampleFiles, sampleFinals } from "../js/sample.js";
+import { periodOf } from "../js/schoolyear.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
@@ -43,6 +44,11 @@ test("columns: Grade is a year or a mark depending on its values", () => {
   const both = ["B+", "88"].map((_, i) => ({ cells: [["B+", "D"][i], ["88%", "61.5"][i]] }));
   assert.equal(guessMapping(["Letter Grade", "Percent"], both).grade, 1, "percentages say more than letters");
   assert.equal(guessMapping(["Percent", "Letter Grade"], both.map((r) => ({ cells: r.cells.toReversed() }))).grade, 0);
+});
+
+test("columns: a letter fills in for a percent that is blank or 0", () => {
+  const r = read("ID,Course,Letter Grade,Percent\n1,Art,B,0\n1,Math,F,0\n1,PE,W,\n1,Band,D,\n1,Lab,C,71\n1,Gym,,0\n2,Lab,A,95\n2,Art,A,91");
+  assert.deepEqual(r.students[0].courses.map((c) => [c.name, c.mark]), [["Art", "B"], ["Math", 0], ["Band", "D"], ["Lab", 71], ["Gym", 0]]);
 });
 
 test("columns: finds the header under a title row, and asks for what is missing", () => {
@@ -157,6 +163,86 @@ test("roster: last semester's grades can be a column, or a file of their own", (
 test("roster: a very long file can be read", () => {
   const rows = Array.from({ length: 200000 }, (_, i) => `${i % 25000},C${i % 8},${50 + (i % 50)},0,60`);
   assert.equal(read(`ID,Course,Score,Days Absent,Days Enrolled\n${rows.join("\n")}`).students.length, 25000);
+});
+
+test("grading periods: the names schools use are recognized, and other headers are left alone", () => {
+  const read = (...names) => names.map((name) => Object.values(periodOf(name) ?? {}).join(" "));
+  assert.deepEqual(new Set(read("Q1", "Q1 %", "Q1 Final Grade", "1st Quarter", "First Quarter", "QTR 1", "MP1", "Marking Period 1", "1st Nine Weeks", "9WK1", "2026-27 Q1")), new Set(["quarter 1"]));
+  assert.deepEqual(new Set(read("S2", "SEM 2", "2nd Semester", "Semester 2 Average", "Spring 2027")), new Set(["semester 2"]));
+  assert.deepEqual(new Set(read("6W3", "3rd Six Weeks", "3rd 6 weeks", "SW3")), new Set(["six weeks 3"]));
+  assert.deepEqual(read("T1", "Tri 2", "E1", "Sem 1 Exam", "Final Exam", "Y1", "Final Grade", "2026-2027"), ["term 1", "trimester 2", "exam 1", "exam ", "exam ", "year 1", "year ", "year "]);
+  assert.deepEqual(new Set(read("Grade", "Current Grade", "Semester Grade", "Percent", "Course", "Q1 Absences", "Period 1", "Algebra 1", "English 9", "S1 Credits", "ID")), new Set([""]));
+});
+
+const withPeriods = (csv, when) => {
+  const table = readTable("f.csv", csv);
+  usePeriods(table, when);
+  return table;
+};
+const matched = ({ mapping, headers }) => ["grade", "earlierGrade", "earlierGrade2", "lastGrade"].map((key) => headers[mapping[key]] ?? "");
+
+test("grading periods: a column for each gives the newest, the earlier and last semester's grades", () => {
+  const file = (head, ...marks) => `ID,Course,${head}\n${[1, 2, 3].map((i) => `${i},Art,${marks.join(",")}`).join("\n")}`;
+  const at = (head, marks, when) => matched(withPeriods(file(head, ...marks), when));
+  const year = "Q1,Q2,E1,S1,Q3,Q4,S2";
+  assert.deepEqual(at(year, [70, "", "", "", "", "", ""], { date: "2026-10-01" }), ["Q1", "", "", ""]);
+  assert.deepEqual(at(year, [70, 80, "", "", "", "", ""], { date: "2026-11-20" }), ["Q2", "Q1", "", ""]);
+  assert.deepEqual(at(year, [70, 80, "", 75, "", "", ""], { date: "2026-11-20" }), ["S1", "", "", ""], "a grade for the semester so far says it all");
+  assert.deepEqual(at(year, [70, 80, 60, 74, 90, 50, ""], { date: "2027-04-20" }), ["Q4", "Q3", "", "S1"]);
+  assert.deepEqual(at(year, [70, 80, 60, 74, "", "", ""], { date: "2027-02-03" }), ["S2", "", "", "S1"], "no grades yet this semester");
+  assert.deepEqual(at("6W1,6W2,6W3,Sem 1", [70, 80, 60, ""], { date: "2026-12-01" }), ["6W3", "6W1", "6W2", ""]);
+  assert.deepEqual(at("T1,T2,T3", [70, 80, ""], { date: "2027-01-20" }), ["T2", "", "", "T1"], "a trimester is a semester of its own");
+  assert.deepEqual(at("Q1 Letter,Q1 Percent,Q2 Letter,Q2 Percent", ["C", 70, "B", 80], { date: "2026-11-20" }), ["Q2 Percent", "Q1 Percent", "", ""]);
+  assert.deepEqual(at("Q1,Current Grade", [70, 80], { date: "2026-11-20" }), ["Current Grade", "", "", ""], "taken at its word");
+  assert.deepEqual(at("Q1,Q2", [70, 80], { date: "2026-11-20", now: 2 }), ["Q1", "", "", ""], "the counselor chose Q1");
+  assert.equal(matched(withPeriods("ID,Q1,Q2\n1,3,4", {}))[0], "", "without a class these could be days absent");
+
+  // A semester that is over, tested with one file.
+  assert.deepEqual([at(year, [70, 80, 60, 74, 90, 50, 70], { over: true }), at(year, [70, 80, 60, 74, 90, 50, 70], { final: true })].map((m) => m[0]), ["Q3", "S2"]);
+  assert.deepEqual([at(year, [70, 80, 60, 74, 90, 50, 70], { over: true, date: "2025-10-20" }), at(year, [70, 80, 60, 74, 90, 50, 70], { final: true, date: "2025-10-20" })].map((m) => m[0]), ["Q1", "S1"]);
+  assert.deepEqual([at("Midterm Grade,Final Grade", [70, 80], { over: true }), at("Midterm Grade,Final Grade", [70, 80], { final: true })].map((m) => m[0]), ["Midterm Grade", "Final Grade"]);
+});
+
+test("grading periods: a row for each works too, and classes that ran at another time are placed", () => {
+  const roster = (csv, date) => buildRoster([withPeriods(csv, { date })], { ...SETTINGS, recordsDate: date, schoolDays: 55 });
+  const stored = "[1]Student_Number,[1]LastFirst,StoreCode,Course_Name,Grade,Percent,Absences\n";
+  const r = roster(`${stored}1,"Ng, Al",Q1,Art,C,70,2\n1,"Ng, Al",Q2,Art,F,50,4\n1,"Ng, Al",Q1,Math,B,80,2\n1,"Ng, Al",E1,Math,F,10,\n1,"Ng, Al",Q1,PE,A,95,2\n1,"Ng, Al",Q2,PE,W,,`, "2026-11-20");
+  assert.deepEqual(r.students[0].courses, [{ name: "Art", mark: 50, earlier: [70] }, { name: "Math", mark: null, earlier: [80] }], "an exam is not a grade so far, and PE was dropped");
+  assert.deepEqual([r.students[0].name, r.students[0].daysAbsent, r.issues], ["Ng, Al", 4, []]);
+
+  const terms = "ID,Course,Term,Grade\n1,Art,S1,55\n1,Math,2026-2027,80\n1,Civics,S2,65\n2,Math,2026-2027,90";
+  const [fall, spring] = ["2026-11-20", "2027-04-20"].map((date) => roster(terms, date).students[0]);
+  assert.deepEqual([fall.courses, fall.prior.courses], [[{ name: "Art", mark: 55 }, { name: "Math", mark: 80 }], []]);
+  assert.deepEqual([spring.courses, spring.prior.courses], [[{ name: "Civics", mark: 65 }, { name: "Math", mark: 80 }], [{ name: "Art", mark: 55 }]]);
+
+  assert.deepEqual(roster("ID,Course,Quarter,Grade\n1,Art,1,70\n1,Art,2,50", "2026-11-20").students[0].courses, [{ name: "Art", mark: 50, earlier: [70] }]);
+  assert.equal(readTable("f.csv", "ID,Course,Term,Grade\n1,Art,North,70\n2,Art,South,50").mapping.period, -1, "not grading periods");
+});
+
+test("grading periods: the day the newest one began is guessed, and never as just now", () => {
+  const guess = (recordsDate, part = 2, parts = 2, schoolDays = null) => guessRestart({ part, parts }, { recordsDate, schoolDays, termEnds: "" });
+  assert.deepEqual([guess("2026-11-20"), guess("2026-11-20", 1), guess("2026-11-20", 3, 3)], ["2026-10-27", null, "2026-11-09"]);
+  assert.equal(guess("2026-11-20", 2, 2, 60), "2026-10-30", "from the days the counselor entered");
+  assert.equal(guess("2026-10-23"), "2026-10-12", "ten school days, though by the calendar the second quarter has hardly begun");
+
+  // Grades the files give for finished periods win over what the work file remembers.
+  const records = [];
+  addTo(records, gradebook(() => 90, { recordsDate: "2026-10-23", schoolDays: 44 }));
+  const next = gradebook(() => 80, { recordsDate: "2026-11-20", schoolDays: 63, restarts: ["2026-10-26"] });
+  assert.deepEqual(log.forThisTerm(next, records).students[0].courses[0].earlier, [90]);
+  next.students[0].courses[0].earlier = [70];
+  assert.deepEqual(log.forThisTerm(next, records).students[0].courses.slice(0, 2).map((c) => c.earlier), [[70], undefined]);
+});
+
+test("roster: days missed in each class are averaged, and one figure for the day wins", () => {
+  const byClass = "ID,Course,Score,Absences,Days Enrolled\n1,Art,70,2,60\n1,Math,80,6,60\n1,PE,50,10,60\n2,Art,80,1,60\n2,Math,80,1,60";
+  const r = read(byClass);
+  assert.deepEqual(r.students.map((s) => s.daysAbsent), [6, 1]);
+  assert.equal(r.issues.length, 1);
+  assert.match(r.issues[0], /differ from class to class/);
+  const daily = "ID,Days Absent,Days Enrolled\n1,4,60\n2,1,60";
+  for (const files of [[byClass, daily], [daily, byClass]]) assert.deepEqual(read(files).students.map((s) => s.daysAbsent), [4, 1]);
+  assert.deepEqual(read("ID,Course,Score,Attendance Rate\n1,Art,70,90\n1,Math,80,80").students[0].attendanceRate, 0.85);
 });
 
 test("scoring: files become levels, plain reasons and a next step", () => {

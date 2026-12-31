@@ -1,13 +1,12 @@
 // Combines the opened files into one entry per student.
 // Anything unreadable is left blank and reported, never guessed.
 
+import { NOT_GRADED, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
 // Normal in an export, but no mark yet.
 const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "I", "INC"]);
-// Passed, left, or never graded. The class cannot be failed, so it is not counted at all.
-const NOT_GRADED = new Set(["P", "PASS", "W", "WD", "NG", "CR", "EX"]);
 
 // Optional history. Each has a name for messages and a test for a usable value.
 const PRIOR = {
@@ -24,15 +23,22 @@ function number(text) {
 
 // Each student has the shape the scoring module takes, plus a name that scoring never sees:
 // { studentId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
-//   courses: [{ name, mark }], prior: { gpa, attendanceRate, failedClasses, courses } }
-// A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0.
+//   courses: [{ name, mark, earlier }], prior: { gpa, attendanceRate, failedClasses, courses } }
+// A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0. `earlier` is only
+// there when the files have grades from finished grading periods of this semester.
 export function buildRoster(tables, settings) {
   const students = new Map();
   const issues = [];
   const has = { grades: false, attendance: false };
+  const dropped = new Set(); // classes left or passed
+  const averaged = new Set(); // students whose days missed are the average of their classes
 
   for (const table of tables) {
     const { mapping: m, rows } = table;
+    // In a file with a row for each grading period, what each row's grade is for.
+    const useOf = m.period >= 0 && table.periods ? useOfRow(table) : () => "now";
+    const wholeYear = [];
+    const absences = new Map();
     const get = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
     const report = (row, what) => issues.push(`${table.name}, line ${row.line}: ${what}`);
 
@@ -67,11 +73,20 @@ export function buildRoster(tables, settings) {
       if (level && Number.isInteger(year) && year >= 1 && year <= 12) s.gradeLevel ??= year;
       else if (level) report(row, `grade level "${level}" could not be read.`);
 
-      if (m.lastGrade >= 0) readLastGrade(row, s, get, report);
-      if (m.grade >= 0) readGrade(row, s, get, report);
-      readAttendance(row, s, get, report, rateScale);
+      const use = useOf(row);
+      if (m.lastGrade >= 0) readLastGrade(row, s, get, report, "lastGrade");
+      if (use === "last") readLastGrade(row, s, get, report, "grade");
+      if (typeof use === "number") readEarlier(row, s, get, report, "grade", use);
+      if (m.earlierGrade >= 0) readEarlier(row, s, get, report, "earlierGrade", 0);
+      if (m.earlierGrade2 >= 0) readEarlier(row, s, get, report, "earlierGrade2", 1);
+      if (use === "now" && m.grade >= 0) readGrade(row, s, get, report);
+      if (use === "year") wholeYear.push([row, s]);
+      if (use === "now" || use === "year") readAttendance(row, s, get, report, rateScale, absences);
       for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
     }
+    // A class that is only graded for the whole year has no other row.
+    for (const [row, s] of wholeYear) if (!s.courses.some((c) => c.name === courseName(row, get))) readGrade(row, s, get, report);
+    useAttendance(table, absences);
   }
 
   // A number from 0 to 120, a letter, or null when there is no grade or it cannot be read.
@@ -84,16 +99,30 @@ export function buildRoster(tables, settings) {
     return null;
   }
 
-  function readLastGrade(row, s, get, report) {
-    if (NOT_GRADED.has(get(row, "lastGrade").toUpperCase())) return;
+  function readLastGrade(row, s, get, report, key) {
+    if (NOT_GRADED.has(get(row, key).toUpperCase())) return;
     const name = courseName(row, get);
-    const mark = readMark(row, "lastGrade", get, report);
+    const mark = readMark(row, key, get, report);
     if (mark !== null && !s.prior.courses.some((c) => c.name === name)) s.prior.courses.push({ name, mark });
   }
 
-  function readGrade(row, s, get, report) {
-    if (NOT_GRADED.has(get(row, "grade").toUpperCase())) return;
+  function readEarlier(row, s, get, report, key, position) {
+    if (NOT_GRADED.has(get(row, key).toUpperCase())) return;
+    const mark = readMark(row, key, get, report);
+    if (mark === null) return;
+    has.grades = true;
     const name = courseName(row, get);
+    let course = s.courses.find((c) => c.name === name);
+    if (!course) s.courses.push((course = { name, mark: null }));
+    (course.earlier ??= [])[position] = mark;
+  }
+
+  function readGrade(row, s, get, report) {
+    const name = courseName(row, get);
+    if (NOT_GRADED.has(get(row, "grade").toUpperCase())) {
+      dropped.add(JSON.stringify([s.studentId, name]));
+      return;
+    }
     const mark = readMark(row, "grade", get, report);
     if (mark !== null) has.grades = true;
     const before = s.courses.find((c) => c.name === name);
@@ -104,7 +133,8 @@ export function buildRoster(tables, settings) {
     }
   }
 
-  function readAttendance(row, s, get, report, rateScale) {
+  // Collects what each row says, because some files count the days missed in each class.
+  function readAttendance(row, s, get, report, rateScale, absences) {
     const absentText = get(row, "daysAbsent");
     const enrolledText = get(row, "daysEnrolled");
     const rateText = get(row, "attendanceRate");
@@ -130,13 +160,20 @@ export function buildRoster(tables, settings) {
     }
     if (!next) return;
     has.attendance = true;
-    const before = absenceRate(s, settings.schoolDays);
-    const after = absenceRate(next, settings.schoolDays);
-    if (before !== null && Math.abs(before - after) > 0.0005) {
-      report(row, `student ${s.studentId} has more than one attendance figure. The higher absence was used.`);
-      if (after < before) return;
-    }
-    Object.assign(s, next);
+    if (!absences.has(s)) absences.set(s, new Map());
+    const byClass = absences.get(s);
+    const before = byClass.get(courseName(row, get));
+    if (before && missedMore(before, next) !== 0) twoFigures(row, s, report);
+    if (!before || missedMore(before, next) > 0) byClass.set(courseName(row, get), next);
+  }
+
+  // Above 0 when the second one missed more, and 0 when they missed the same.
+  function missedMore(before, after) {
+    const more = absenceRate(after, settings.schoolDays) - absenceRate(before, settings.schoolDays);
+    return Math.abs(more) > 0.0005 ? more : 0;
+  }
+  function twoFigures(row, s, report) {
+    report(row, `student ${s.studentId} has more than one attendance figure. The higher absence was used.`);
   }
 
   function readPrior(key, row, s, get, report) {
@@ -149,7 +186,38 @@ export function buildRoster(tables, settings) {
     else s.prior[key] = value;
   }
 
+  // One figure for each student. Days missed that differ from class to class are averaged, and
+  // give way to a file with one figure for the whole day.
+  function useAttendance({ name }, absences) {
+    let count = 0;
+    for (const [s, byClass] of absences) {
+      const all = [...byClass.values()];
+      const differs = all.some((a) => missedMore(all[0], a) !== 0);
+      if (differs) count++;
+      const known = absenceRate(s, settings.schoolDays) !== null;
+      if (differs && known) continue;
+      if (known && !averaged.has(s) && missedMore(s, all[0]) !== 0) {
+        issues.push(`${name}: student ${s.studentId} has more than one attendance figure. The higher absence was used.`);
+        if (missedMore(s, all[0]) < 0) continue;
+      }
+      if (differs) averaged.add(s);
+      else averaged.delete(s);
+      Object.assign(s, differs ? averageOf(all) : all[0]);
+    }
+    if (count) issues.push(`${name}: days missed differ from class to class, so the average of a student's classes was used.`);
+  }
+
+  function averageOf(all) {
+    const mean = (value) => all.reduce((sum, a) => sum + value(a), 0) / all.length;
+    if (all.some((a) => a.daysAbsent === null)) return { daysAbsent: null, daysEnrolled: null, attendanceRate: Number((1 - mean((a) => absenceRate(a, settings.schoolDays))).toFixed(4)) };
+    return { daysAbsent: Math.round(mean((a) => a.daysAbsent)), daysEnrolled: all.some((a) => a.daysEnrolled === null) ? null : Math.round(mean((a) => a.daysEnrolled)), attendanceRate: null };
+  }
+
   const list = [...students.values()];
+  for (const s of list) {
+    s.courses = s.courses.filter((c) => !dropped.has(JSON.stringify([s.studentId, c.name])));
+    for (const c of s.courses) if (c.earlier) c.earlier = c.earlier.filter((mark) => mark !== undefined);
+  }
   if (!list.length) throw new FileProblem("No students were found in these files.");
   if (!has.grades && !has.attendance) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
   for (const s of list) s.name ||= `Student ${s.studentId}`;
