@@ -7,26 +7,36 @@ import { RULESET } from "../scoring/rules.js";
 import { outlookOf } from "../scoring/score.js";
 import { finalMarks } from "./backtest.js";
 import { isFailing } from "./changes.js";
+import { aroundMiddle, finalsOf, termsIn } from "./ended.js";
 import { contextOf } from "./periods.js";
 import { forScoring } from "./roster.js";
 import { semesterOf } from "./schoolyear.js";
 
 const FEWEST = 10; // students who failed, and who did not, before a semester can teach anything
 
-// Where the classes of each student were heading, or null when there was too little to go on.
-const headings = ({ students, settings }) => students.map((s) => outlookOf(forScoring(s), contextOf(settings), RULESET));
+// Students as scoring sees them, with what it has to know about the records they are from.
+export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings) });
 
-// A semester that is over, from the records partway through it and the final grades. It keeps no
-// names, IDs or grades, only where each class seemed to be heading and whether the student failed one.
-export function pastSemester(roster, finals) {
-  const { recordsDate, passingMark } = roster.settings;
+// A semester that is over, from records partway through it (one or more sets) and the final grades. It
+// keeps no names, IDs or grades, only where each class seemed to be heading and whether the student
+// failed one.
+export function pastSemester(sets, finals) {
   const ended = finalMarks(finals);
-  const heading = headings(roster);
-  const cases = roster.students.flatMap(({ studentId }, i) => {
-    const marks = ended.get(studentId);
-    return heading[i] && marks ? [{ classes: heading[i], failed: marks.some((mark) => isFailing(mark, passingMark)) }] : [];
-  });
+  const cases = sets.flatMap(({ students, context }) => students.flatMap((s) => {
+    const [classes, marks] = [outlookOf(s, context, RULESET), ended.get(s.studentId)];
+    return classes && marks ? [{ classes, failed: marks.some((mark) => isFailing(mark, context.passingPercent)) }] : [];
+  }));
+  const { recordsDate } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a)).context;
   return { name: semesterOf(recordsDate), recordsDate, cases };
+}
+
+// The semesters in the work file with final grades. Students who were helped count like the others, so
+// what is learned is what to expect with about as much help as before.
+export function semestersIn(records) {
+  return termsIn(records).flatMap((term) => {
+    const finals = finalsOf(records, term);
+    return finals ? [pastSemester(aroundMiddle(records, term), finals)] : [];
+  });
 }
 
 export function canTeach({ cases }) {
@@ -54,6 +64,7 @@ export const isUsed = (learned) => learned?.used === true && learned.version ===
 
 // How many of these students to expect to fail a class.
 export function expectedToFail(roster, learned) {
-  const known = headings(roster).filter(Boolean);
+  const { students, context } = setOf(roster);
+  const known = students.map((s) => outlookOf(s, context, RULESET)).filter(Boolean);
   return Math.round(known.reduce((sum, classes) => sum + chanceOfFailing(classes, learned), 0));
 }

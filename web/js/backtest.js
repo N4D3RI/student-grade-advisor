@@ -132,14 +132,15 @@ export function verdict({ order }) {
 
 const whole = (share) => `${Math.round(share * 100)}%`;
 
-// `learned` is what came of learning from an earlier semester, if there was one.
-export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark }, has, learned = null) {
+// `learned` is what came of learning from an earlier semester, and `helped` how many students the
+// counselor helped, if either is known.
+export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark }, has, { learned = null, helped = 0 } = {}) {
   const r = result;
   const points = (x) => Math.round(x * 1000) / 10;
   const lines = [
     "Check-in scoring on a past semester",
     `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school days into a term of ${termDays ?? 90}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
-    `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.`,
+    `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.${helped ? ` Got help during the semester: ${helped}.` : ""}`,
     ...r.lists.map((l) => `First ${l.length} students by chance of failing: ${Math.round(l.list)} failed a class. With the most Fs first: ${Math.round(l.simple)}.`),
   ];
   if (r.order) lines.push(`A student who failed ranked above one who did not: ${points(r.order.list)}%. With the most Fs first: ${points(r.order.simple)}%. Margin of error on the difference: ${points(r.order.margin)}.`);
