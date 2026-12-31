@@ -2,32 +2,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { evaluate } from "./evaluate.js";
-import { readMark } from "./facts.js";
+import { markMargin, neededToPass, readMark } from "./facts.js";
 import { RULESET } from "./rules.js";
 import { scoreAll, validateRuleset } from "./score.js";
 
 // Made-up cutoffs that exercise the engine. They are not recommendations.
 const guess = { kind: "guess", note: "test only" };
-const rule = (id, strength, required, fact, op, value) =>
-  ({ id, code: id, strength, required, basis: guess, when: [{ fact, op, value }] });
+const rule = (id, strength, required, fact, op, value, list = "grades") =>
+  ({ id, code: id, list, strength, required, basis: guess, when: [{ fact, op, value }] });
 const RULES = {
   id: "test-rules", version: "0", status: "trial", target: "test_target",
-  settings: { lowMargin: 10, minMarkedShare: 1 },
+  settings: { ...RULESET.settings, minMarkedShare: 1 },
   rules: [
     rule("failing", "strong", true, "courses_failing", "at_least", 1),
     rule("two_low", "some", false, "courses_low", "at_least", 2),
-    rule("absent", "some", true, "absence_rate", "at_least", 0.1),
+    rule("absent", "some", true, "absence_rate", "at_least", 0.1, "attendance"),
     { ...rule("prior", "some", false, "prior_gpa", "below", 2),
       when: [{ fact: "prior_gpa", op: "below", value: 2 },
         { fact: "prior_attendance_rate", op: "below", value: 0.95 }] },
   ],
 };
-const CONTEXT = { recordsDate: "2026-10-15", schoolDaysElapsed: 30, passingPercent: 60 };
+const CONTEXT = { recordsDate: "2026-10-15", schoolDaysElapsed: 30, termDays: 90, passingPercent: 60, listLength: 25 };
 
 const course = (mark, name = "Course") => ({ name, mark });
 const student = (over = {}) => ({
   studentId: "s1", gradeLevel: 9, daysEnrolled: 30, daysAbsent: 0,
-  courses: [course(85), course(90)], prior: { gpa: 3, attendanceRate: 0.98 }, ...over,
+  courses: [course(85), course(90)], prior: { gpa: 3, attendanceRate: 0.98, failedClasses: 0 }, ...over,
 });
 const one = (over, context = CONTEXT, rules = RULES) =>
   scoreAll([student(over)], context, rules).results[0];
@@ -45,39 +45,58 @@ test("a complete record with nothing wrong shows no signs", () => {
 test("cutoffs are exact at the edge", () => {
   assert.deepEqual(codes(one({ daysAbsent: 3 })), ["absent"]);
   assert.deepEqual(codes(one({ daysAbsent: 2 })), []);
-  assert.equal(readMark(60, 60, 10), "low");
-  assert.equal(readMark(59.9, 60, 10), "failing");
-  assert.equal(readMark(70, 60, 10), "fine");
+  assert.deepEqual(codes(one({ courses: [course(60), course(90)] }, CONTEXT, RULESET)), ["close_to_failing"]);
+  assert.deepEqual(codes(one({ courses: [course(59.9), course(90)] }, CONTEXT, RULESET)), ["failing_courses"]);
+  assert.deepEqual(codes(one({ courses: [course(63), course(90)] }, CONTEXT, RULESET)), []);
 });
 
 test("marks are read as percents or letters, and anything else is unknown", () => {
+  const margin = (raw) => markMargin(raw, 60)?.margin ?? null;
   for (const [raw, expected] of [
-    ["85%", "fine"], [" 59 ", "failing"], [0, "failing"], ["F", "failing"], ["E", "failing"], ["d+", "low"],
-    ["B-", "fine"], [105, "fine"], ["", null], [null, null], ["Inc", null], ["-5", null],
-    [450, null], ["85 pts", null], [NaN, null],
-  ]) assert.equal(readMark(raw, 60, 10), expected, String(raw));
-  assert.equal(readMark(85, null, 10), null, "no passing mark given");
-  assert.equal(readMark("F", null, 10), "failing", "letters need no passing mark");
+    ["85%", 25], [" 59 ", -1], [0, -60], ["F", -10], ["E", -10], ["d", 5], ["D-", 2], ["B-", 22],
+    [105, 45], ["", null], [null, null], ["Inc", null], ["-5", null], [450, null],
+    ["85 pts", null], [NaN, null],
+  ]) assert.equal(margin(raw), expected, String(raw));
+  assert.equal(markMargin(85, null), null, "no passing mark given");
+  assert.equal(markMargin("F", null).margin, -10, "letters need no passing mark");
+  assert.deepEqual([59.9, 60, 69.9, 70, "D+", "F", ""].map((raw) => readMark(raw, 60, 10)),
+    ["failing", "low", "low", "fine", "low", "failing", null]);
+});
+
+test("what it takes to pass", () => {
+  assert.equal(neededToPass(57, 60, 45, 90), 63);
+  assert.equal(neededToPass(20, 60, 45, 90), 100);
+  assert.equal(neededToPass(19, 60, 45, 90), 101, "out of reach");
+  assert.equal(neededToPass(50, 60, 60, 90), 80);
+  assert.equal(neededToPass(61, 60, 45, 90), 59, "already passing: what keeps it");
+  assert.equal(neededToPass(null, 60, 45, 90), null, "a letter hides the percent");
+  assert.equal(neededToPass(57, 60, 90, 90), null, "no work left");
+  assert.equal(neededToPass(57, 60, null, 90), null);
+  // The definition: that average on the rest really does reach the passing mark.
+  for (const mark of [12, 37.5, 48, 59.9]) for (const day of [7, 30, 61]) {
+    const end = (n) => (mark * day + n * (90 - day)) / 90;
+    const needed = neededToPass(mark, 60, day, 90);
+    assert.ok(end(needed) >= 60 - 1e-9 && end(needed - 1) < 60);
+  }
 });
 
 test("a missing mark is never counted as passing", () => {
   const result = one({ courses: [course(85), course(null, "Math")] });
   assert.equal(result.level, "not_enough_data");
-  assert.equal(result.score, null);
-  assert.deepEqual(result.missing, [{ field: "mark", course: "Math", reason: "not_given" }]);
+    assert.deepEqual(result.missing, [{ field: "mark", course: "Math", reason: "not_given" }]);
 });
 
 test("a sign that is already certain counts despite missing data", () => {
   const result = one({ courses: [course(40), course(null)], daysAbsent: null });
   assert.equal(result.level, "strong_signs");
-  assert.deepEqual(result.reasons[0].values, { courses: [{ name: "Course", mark: 40 }], graded: 1 });
+  assert.deepEqual(result.reasons[0].values, { courses: [{ name: "Course", mark: 40, needed: 70 }], graded: 1 });
   assert.equal(result.missing.length, 2);
 });
 
 test("missing optional data does not block a no signs result", () => {
   const result = one({ prior: null });
   assert.equal(result.level, "no_signs");
-  assert.equal(result.missing.length, 2);
+  assert.equal(result.missing.length, 3);
 });
 
 test("every condition of a rule must hold", () => {
@@ -105,7 +124,7 @@ test("an attendance percent works when there are no day counts", () => {
 });
 
 test("a few blank marks can be tolerated when the rule set says so", () => {
-  const rules = { ...RULES, settings: { lowMargin: 10, minMarkedShare: 0.75 } };
+  const rules = { ...RULES, settings: RULESET.settings };
   const marks = (...list) => one({ courses: list.map((mark) => course(mark)) }, CONTEXT, rules);
   assert.equal(marks(90, 90, 90, null).level, "no_signs");
   assert.equal(marks(90, 90, 90, null).missing.length, 1, "the blank is still reported");
@@ -121,19 +140,77 @@ test("rules can be limited to part of the term", () => {
   assert.equal(at(null), "not_enough_data");
 });
 
-test("order ranks flagged students, ties share a rank, and input order is kept", () => {
+const both = (students, context = {}) =>
+  scoreAll(students.map((over, i) => student({ studentId: `s${i}`, ...over })), { ...CONTEXT, ...context }, RULESET);
+const orders = (students, context) => both(students, context).results.map((r) => r.order);
+
+test("order puts the most urgent first, ties share a rank, and input order is kept", () => {
   const { results, scorer, target } = scoreAll([
     student({ studentId: "fine" }),
     student({ studentId: "absent", daysAbsent: 6 }),
     student({ studentId: "both", daysAbsent: 6, courses: [course(30)] }),
-    student({ studentId: "tieA", courses: [course(30)] }),
-    student({ studentId: "tieB", courses: [course(30)] }),
+    student({ studentId: "tieA", courses: [course(50)] }),
+    student({ studentId: "tieB", courses: [course(50)] }),
   ], CONTEXT, RULES);
   assert.deepEqual(results.map((r) => [r.studentId, r.order]),
-    [["fine", null], ["absent", 4], ["both", 1], ["tieA", 2], ["tieB", 2]]);
+    [["fine", null], ["absent", null], ["both", 1], ["tieA", 2], ["tieB", 2]]);
   assert.deepEqual(scorer, { id: "test-rules", version: "0", status: "trial" });
   assert.equal(target, "test_target");
   assert.deepEqual(scoreAll([], CONTEXT, RULES).rules, RULES);
+});
+
+test("failing many classes outranks failing one, whatever the absences", () => {
+  const six = [35, 42, 50, 47, 51, 39].map((mark) => course(mark));
+  const one59 = [59, 80, 85, 90, 88, 79].map((mark) => course(mark));
+  assert.deepEqual(orders([{ courses: one59, daysAbsent: 5 }, { courses: six, daysAbsent: 3 }]), [2, 1]);
+});
+
+test("the same mark is more urgent with less time to fix it, and close calls less so", () => {
+  const score = (mark, day) =>
+    one({ courses: [course(mark)], daysEnrolled: day }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
+  assert.ok(score(50, 80) > score(50, 20));
+  assert.ok(score(68, 80) < score(68, 20));
+});
+
+test("a worse record never lowers urgency", () => {
+  const score = (over) => one({ courses: [course(66), course(74)], ...over }, CONTEXT, RULESET).score;
+  let last = 0;
+  for (let mark = 100; mark >= 0; mark -= 5) {
+    const now = score({ courses: [course(mark), course(74)] });
+    assert.ok(now >= last, `mark ${mark}`);
+    last = now;
+  }
+  last = 0;
+  for (let daysAbsent = 0; daysAbsent <= 30; daysAbsent++) {
+    const now = score({ daysAbsent });
+    assert.ok(now >= last, `${daysAbsent} days absent`);
+    last = now;
+  }
+  assert.ok(score({ prior: { failedClasses: 1 } }) > score({ prior: { failedClasses: 0 } }));
+  assert.equal(score({ prior: null }), score({ prior: { failedClasses: 0 } }), "unknown adds nothing");
+});
+
+test("the counselor sets the list length", () => {
+  const many = [40, 45, 50, 55].map((mark) => ({ courses: [course(mark)] }));
+  const flagged = (listLength) => both(many, { listLength }).results.map((r) => r.flagged);
+  assert.deepEqual(flagged(2), [true, true, false, false]);
+  assert.deepEqual(flagged(99), [true, true, true, true]);
+  assert.deepEqual(flagged(null), [true, false, false, false], "a tenth of the file, rounded up");
+  assert.deepEqual(both([many[0], many[0], many[3]], { listLength: 1 }).results.map((r) => r.flagged),
+    [true, true, false], "a tie at the cut keeps both");
+  for (const bad of [0, -1, 2.5, "10"]) assert.throws(() => both(many, { listLength: bad }), /listLength/);
+});
+
+test("attendance is its own list", () => {
+  const { results } = both([
+    { daysAbsent: 6 }, { daysAbsent: 9, courses: [course(40)] }, { daysAbsent: 0, courses: [course(45)] },
+  ], { listLength: 1 });
+  assert.deepEqual(results.map((r) => [r.order, r.flagged]), [[null, false], [1, true], [2, false]]);
+  assert.deepEqual(results.map((r) => r.attendance), [
+    { level: "strong_signs", order: 2, flagged: false },
+    { level: "strong_signs", order: 1, flagged: true },
+    { level: null, order: null, flagged: false },
+  ]);
 });
 
 test("inputs are not changed, and repeated or absent ids are refused", () => {
@@ -155,6 +232,8 @@ test("a malformed rule set is refused", () => {
     (r) => { delete r.rules[0].required; },
     (r) => { r.rules[0].grades = ["9"]; },
     (r) => { delete r.settings; },
+    (r) => { delete r.settings.urgency.spread; },
+    (r) => { r.rules[0].list = "both"; },
     (r) => { r.rules = []; },
     (r) => { r.status = "live"; },
   ];
@@ -210,29 +289,32 @@ const real = (over, day = 45) =>
 const strengths = (result) => result.reasons.map((r) => `${r.code}:${r.strength}`);
 
 test("shipped rules: marks", () => {
-  assert.deepEqual(strengths(real({ courses: [course("F"), course("A")] })), ["failing_courses:strong"]);
-  assert.deepEqual(strengths(real({ courses: [course("D"), course("A")] })), []);
-  assert.deepEqual(strengths(real({ courses: [course("D"), course(65)] })), ["close_to_failing:some"]);
+  const marks = (...list) => strengths(real({ courses: list.map((mark) => course(mark)) }));
+  assert.deepEqual(marks("F", "A"), ["failing_courses:strong"]);
+  assert.deepEqual(marks("D", "A"), []);
+  assert.deepEqual(marks(68, 95), []);
+  assert.deepEqual(marks(61, 95), ["close_to_failing:some"], "one class just above passing");
+  assert.deepEqual(marks("D", 65), ["close_to_failing:some"]);
 });
 
 test("shipped rules: absences through the term", () => {
   const missed = (daysAbsent, day, gradeLevel = 9) => strengths(real({ daysAbsent, gradeLevel }, day));
   assert.deepEqual(missed(1, 5), [], "one day in week one is not a pattern");
   assert.deepEqual(missed(2, 20), ["missed_days:some"]);
-  assert.deepEqual(missed(3, 30), ["missed_days:some"]);
   assert.deepEqual(missed(4, 30), ["missed_days:strong"]);
-  assert.deepEqual(missed(4, 60), []);
+  assert.deepEqual(missed(4, 41), ["missed_days:some"], "fades instead of vanishing");
   assert.deepEqual(missed(6, 60), ["missed_days:strong"]);
   assert.deepEqual(missed(6, 60, 12), ["missed_days:some"], "seniors rank lower at 10%");
   assert.deepEqual(missed(12, 60, 12), ["missed_days:strong"]);
   assert.deepEqual(missed(6, 60, null), ["missed_days:some"], "an unknown grade still shows");
 });
 
-test("shipped rules: last year counts only until this year's marks settle", () => {
-  const prior = { gpa: 1.9, attendanceRate: 0.94 };
+test("shipped rules: last year", () => {
+  const prior = { gpa: 1.9, attendanceRate: 0.94, failedClasses: null };
   assert.deepEqual(strengths(real({ prior }, 20)), ["low_start:some"]);
-  assert.deepEqual(strengths(real({ prior }, 60)), []);
-  assert.deepEqual(strengths(real({ prior: { gpa: 2, attendanceRate: 0.94 } }, 20)), []);
+  assert.deepEqual(strengths(real({ prior }, 60)), [], "this year's marks say more by now");
+  assert.deepEqual(strengths(real({ prior: { ...prior, gpa: 2 } }, 20)), []);
+  assert.deepEqual(strengths(real({ prior: { failedClasses: 1 } }, 60)), ["failed_last_term:some"]);
 });
 
 test("shipped rules: a file with only this term's basics is enough", () => {

@@ -12,8 +12,10 @@ export const FACTS = Object.freeze([
   "absence_rate",
   "courses_failing",
   "courses_low",
+  "courses_close",
   "prior_gpa",
   "prior_attendance_rate",
+  "prior_failed_classes",
 ]);
 
 // E is a failing mark in some districts, Seattle among them.
@@ -41,38 +43,65 @@ function readNumber(raw, field, low, high, missing) {
   return value;
 }
 
+// How far a letter sits above the passing mark, for ranking only. Letters hide
+// the exact percent, so these are the middle of the usual ten-point bands.
+const LETTER_MARGIN = { A: 35, B: 25, C: 15, D: 5, E: -10, F: -10 };
+
 /**
- * Classify one mark as "failing", "low", "fine", or null when unreadable.
- * "low" means passing, but only just: a D, or a percent within lowMargin
- * points of the passing mark.
+ * Read one mark. Returns { margin, percent }, or null when it is unusable.
+ * margin is points above passing, negative when failing. percent is null for
+ * letters.
  */
-export function readMark(raw, passingPercent, lowMargin) {
+export function markMargin(raw, passingPercent) {
   if (typeof raw === "string") {
     const text = raw.trim();
     const letter = LETTER.exec(text);
     if (letter) {
       const grade = letter[1].toUpperCase();
-      return grade === "F" || grade === "E" ? "failing" : grade === "D" ? "low" : "fine";
+      const sign = grade === "F" || grade === "E" ? 0 : text.endsWith("+") ? 3 : text.endsWith("-") ? -3 : 0;
+      return { margin: LETTER_MARGIN[grade] + sign, percent: null };
     }
     raw = /^\d+(\.\d+)?\s*%?$/.test(text) ? parseFloat(text) : null;
   }
   // Extra credit can pass 100. Far beyond that is points, not a percent.
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 120) return null;
   if (typeof passingPercent !== "number" || !Number.isFinite(passingPercent)) return null;
-  if (raw < passingPercent) return "failing";
-  return raw < passingPercent + lowMargin ? "low" : "fine";
+  return { margin: raw - passingPercent, percent: raw };
 }
 
 /**
- * Count courses with a given standing. A course with no usable mark could be
+ * Classify one mark as "failing", "low", "fine", or null when unreadable.
+ * "low" means passing, but within lowMargin points of the passing mark.
+ */
+export function readMark(raw, passingPercent, lowMargin) {
+  const read = markMargin(raw, passingPercent);
+  if (!read) return null;
+  return read.margin < 0 ? "failing" : read.margin < lowMargin ? "low" : "fine";
+}
+
+/**
+ * The average percent needed on the rest of the term's work to end at the
+ * passing mark, rounded up. Over 100 means it is out of reach on averages
+ * alone. Assumes graded work is spread evenly over the term, which is only
+ * roughly true, so it is a talking point and not a promise.
+ */
+export function neededToPass(percent, passingPercent, elapsed, termDays) {
+  if (percent === null || elapsed === null || elapsed <= 0 || elapsed >= termDays) return null;
+  const needed = (passingPercent * termDays - percent * elapsed) / (termDays - elapsed);
+  // Trim binary leftovers first, so exactly 63 does not round up to 64.
+  return Math.max(0, Math.ceil(Number(needed.toFixed(6))));
+}
+
+/**
+ * Count courses whose margin passes a test. A course with no usable mark could be
  * anything, so it widens the range. A stray blank is normal early in a term,
  * so once enough courses have marks the count is taken from those, and the
  * blanks are still listed in `missing` for the counselor to see.
  */
-function countRange(courses, standing, minMarkedShare) {
+function countRange(courses, isOne, minMarkedShare) {
   if (courses.length === 0) return UNKNOWN;
-  const count = courses.filter((course) => course.standing === standing).length;
-  const blank = courses.filter((course) => course.standing === null).length;
+  const count = courses.filter((course) => course.read && isOne(course.read.margin)).length;
+  const blank = courses.filter((course) => !course.read).length;
   const enough = (courses.length - blank) / courses.length >= minMarkedShare;
   return { min: count, max: enough ? count : count + blank };
 }
@@ -120,49 +149,70 @@ function readAttendance(student, context, missing) {
   return { days: UNKNOWN, rate: UNKNOWN, values: null };
 }
 
-export function studentFacts(student, context, { lowMargin, minMarkedShare }) {
+export function studentFacts(student, context, settings) {
+  const { lowMargin, closeMargin, minMarkedShare } = settings;
   const missing = [];
   const attendance = readAttendance(student, context, missing);
+  const elapsed = readNumber(context.schoolDaysElapsed, "schoolDaysElapsed", 0, 400, []);
+  const termDays = readNumber(context.termDays, "termDays", 1, 400, []) ?? settings.termDays;
 
   const listed = Array.isArray(student.courses) ? student.courses : [];
   if (listed.length === 0) missing.push({ field: "courses", reason: "not_given" });
   const courses = listed.map(({ name = null, mark }) => {
-    const standing = readMark(mark, context.passingPercent, lowMargin);
-    if (standing === null) {
+    const read = markMargin(mark, context.passingPercent);
+    if (!read) {
       missing.push({
         field: "mark", course: name, reason: notGiven(mark) ? "not_given" : "not_usable",
       });
     }
-    return { name, mark, standing };
+    return { name, mark, read };
   });
 
   const prior = student.prior ?? {};
   const gpa = readNumber(prior.gpa, "prior.gpa", 0, 5, missing);
   const priorRate = readNumber(prior.attendanceRate, "prior.attendanceRate", 0, 1, missing);
+  const failedClasses = readNumber(prior.failedClasses, "prior.failedClasses", 0, 20, missing);
 
-  const having = (standing) => ({
-    courses: courses.filter((c) => c.standing === standing).map(({ name, mark }) => ({ name, mark })),
-    graded: courses.filter((c) => c.standing !== null).length,
+  const failing = (margin) => margin < 0;
+  const low = (margin) => margin >= 0 && margin < lowMargin;
+  const close = (margin) => margin >= 0 && margin < closeMargin;
+  const count = (isOne) => countRange(courses, isOne, minMarkedShare);
+  const having = (isOne) => ({
+    courses: courses
+      .filter(({ read }) => read && isOne(read.margin))
+      .sort((a, b) => a.read.margin - b.read.margin)
+      .map(({ name, mark, read }) => ({
+        name, mark, needed: neededToPass(read.percent, context.passingPercent, elapsed, termDays),
+      })),
+    graded: courses.filter(({ read }) => read).length,
   });
+  const known = (value) => (value === null ? UNKNOWN : exactly(value));
 
   return {
     missing,
+    margins: courses.filter(({ read }) => read).map(({ read }) => read.margin),
+    // Share of the term still to come. Half is assumed when nobody said.
+    remaining: elapsed === null ? 0.5 : Math.max(0, 1 - elapsed / termDays),
     facts: {
       days_absent: attendance.days,
       absence_rate: attendance.rate,
-      courses_failing: countRange(courses, "failing", minMarkedShare),
-      courses_low: countRange(courses, "low", minMarkedShare),
-      prior_gpa: gpa === null ? UNKNOWN : exactly(gpa),
-      prior_attendance_rate: priorRate === null ? UNKNOWN : exactly(priorRate),
+      courses_failing: count(failing),
+      courses_low: count(low),
+      courses_close: count(close),
+      prior_gpa: known(gpa),
+      prior_attendance_rate: known(priorRate),
+      prior_failed_classes: known(failedClasses),
     },
     // What the counselor is shown as the evidence for each fact.
     evidence: {
       days_absent: attendance.values,
       absence_rate: attendance.values,
-      courses_failing: having("failing"),
-      courses_low: having("low"),
+      courses_failing: having(failing),
+      courses_low: having(low),
+      courses_close: having(low),
       prior_gpa: { gpa },
       prior_attendance_rate: { attendanceRate: priorRate },
+      prior_failed_classes: { failedClasses },
     },
   };
 }

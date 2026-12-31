@@ -10,23 +10,42 @@
 
 const SEATTLE = "https://www.seattleschools.org/wp-content/uploads/2021/07/9th-Grade-On-Track-Goal-EWIS-Research-Report.pdf";
 const AIR = "https://www.air.org/sites/default/files/2021-06/District-Guide-for-Creating-Indicators-for-Early-Warning-Systems-2016.pdf";
+const PITTSBURGH = "https://files.eric.ed.gov/fulltext/ED614901.pdf";
 const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Key-Findings-MG-Final.pdf";
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "1",
+  version: "2",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
-    // Guess: a percent mark this close above passing is treated like a D.
+    // Guess: within this many points of passing counts as a low mark, like a D.
     lowMargin: 10,
+    // Guess: within this many points, one class alone is worth a check-in.
+    closeMargin: 3,
     // Guess: "no signs" needs marks in at least this share of courses.
     minMarkedShare: 0.75,
+    // Used when the school's own semester length is not given.
+    termDays: 90,
+    // Guess: list this share of students when the counselor has not chosen.
+    listShare: 0.1,
+    // How the check-in list is ordered. All in grade points. These were picked
+    // on made-up schools, so real records should replace them. See urgency()
+    // in score.js.
+    urgency: {
+      floor: 3, // how far a mark can still move at the very end
+      spread: 9, // how much further it can move with the whole term left
+      absence: 10, // room lost if every day were missed, on top of the marks
+      absenceFrom: 0.05, // absences up to this share cost nothing
+      failedClass: 2, // room lost for each class failed last semester
+      failedClassMax: 2, // and no more than this many are counted
+    },
   },
   rules: [
     {
       id: "failing_now",
       code: "failing_courses",
+      list: "grades",
       strength: "strong",
       required: true,
       when: [{ fact: "courses_failing", op: "at_least", value: 1 }],
@@ -39,6 +58,7 @@ export const RULESET = {
     {
       id: "two_low_marks",
       code: "close_to_failing",
+      list: "grades",
       strength: "some",
       required: false,
       when: [{ fact: "courses_low", op: "at_least", value: 2 }],
@@ -49,51 +69,66 @@ export const RULESET = {
       },
     },
     {
-      id: "absent_tenth",
+      id: "one_close_mark",
+      code: "close_to_failing",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [{ fact: "courses_close", op: "at_least", value: 1 }],
+      basis: {
+        kind: "guess",
+        note: "No study was found for one mark just above passing. Without this, a student at 61% in one class is missed until they fail it.",
+      },
+    },
+    {
+      id: "failed_last_term",
+      code: "failed_last_term",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [{ fact: "prior_failed_classes", op: "at_least", value: 1 }],
+      basis: {
+        kind: "research",
+        url: PITTSBURGH,
+        note: "In Pittsburgh high schools, failing a course in the previous quarter caught 62% of students who failed one, and 66% of those flagged did fail. Machine learning did about the same. This rule uses the previous semester, which was not studied.",
+      },
+    },
+    {
+      id: "absent_twentieth",
       code: "missed_days",
+      list: "attendance",
       strength: "some",
       required: true,
       when: [
-        { fact: "absence_rate", op: "at_least", value: 0.1 },
-        // Guess: one absence in the first days is not a pattern.
+        { fact: "absence_rate", op: "at_least", value: 0.05 },
         { fact: "days_absent", op: "at_least", value: 2 },
+      ],
+      basis: {
+        kind: "guess",
+        note: "Starts the attendance list well below the usual 10%, because a large California study found harm building steadily with no jump at a cutoff. The list is ordered by share of days missed, so the exact start matters little.",
+      },
+    },
+    {
+      id: "absent_tenth",
+      code: "missed_days",
+      list: "attendance",
+      strength: "strong",
+      required: false,
+      grades: [9, 10, 11],
+      when: [
+        { fact: "absence_rate", op: "at_least", value: 0.1 },
+        { fact: "days_absent", op: "at_least", value: 4 },
       ],
       basis: {
         kind: "research",
         url: AIR,
-        note: "AIR's guide uses 10% of instructional time for grades 9 to 12 and tells districts to check it on their own data. The two-day minimum is a guess.",
-      },
-    },
-    {
-      id: "absent_four_early",
-      code: "missed_days",
-      strength: "strong",
-      required: false,
-      grades: [9, 10, 11],
-      toDay: 30,
-      when: [{ fact: "days_absent", op: "at_least", value: 4 }],
-      basis: {
-        kind: "research",
-        url: SEATTLE,
-        note: "Half of ninth graders with 4 or more absences in the first six weeks ended off track, against 8% of the rest. Only ninth grade was studied, so grades 10 and 11 are provisional.",
-      },
-    },
-    {
-      id: "absent_tenth_later",
-      code: "missed_days",
-      strength: "strong",
-      required: false,
-      grades: [9, 10, 11],
-      fromDay: 31,
-      when: [{ fact: "absence_rate", op: "at_least", value: 0.1 }],
-      basis: {
-        kind: "guess",
-        note: "The 10% cutoff is AIR's. Treating it as a strong sign after six weeks, and leaving seniors out because they miss far more school, are judgements.",
+        note: "AIR's guide uses 10% of instructional time for grades 9 to 12. The four-day minimum comes from Seattle, where half of ninth graders with 4 or more absences in the first six weeks ended off track, against 8% of the rest. Seniors are left out because they miss far more school, which is a judgement.",
       },
     },
     {
       id: "absent_fifth",
       code: "missed_days",
+      list: "attendance",
       strength: "strong",
       required: false,
       when: [
@@ -108,6 +143,7 @@ export const RULESET = {
     {
       id: "low_start",
       code: "low_start",
+      list: "grades",
       strength: "some",
       required: false,
       // Guess: about one quarter, after which this year's marks say more.

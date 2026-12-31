@@ -22,9 +22,13 @@ export function validateRuleset(ruleset) {
     if (typeof ruleset?.[key] !== "string" || ruleset[key] === "") fail(`${key} is required`);
   }
   if (!["trial", "active"].includes(ruleset.status)) fail("status must be trial or active");
-  for (const key of ["lowMargin", "minMarkedShare"]) {
+  for (const key of ["lowMargin", "closeMargin", "minMarkedShare", "termDays", "listShare"]) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
+  for (const key of ["floor", "spread", "absence", "absenceFrom", "failedClass", "failedClassMax"]) {
+    if (!Number.isFinite(ruleset.settings.urgency?.[key])) fail(`settings.urgency.${key} must be a number`);
+  }
+  if (ruleset.settings.urgency.floor <= 0) fail("settings.urgency.floor must be above 0");
   if (!Array.isArray(ruleset.rules) || ruleset.rules.length === 0) fail("rules are required");
 
   const ids = new Set();
@@ -34,6 +38,7 @@ export function validateRuleset(ruleset) {
     ids.add(rule.id);
     if (typeof rule.code !== "string" || rule.code === "") fail(`${rule.id}: code is required`);
     if (!["strong", "some"].includes(rule.strength)) fail(`${rule.id}: unknown strength`);
+    if (!["grades", "attendance"].includes(rule.list)) fail(`${rule.id}: list must be grades or attendance`);
     if (typeof rule.required !== "boolean") fail(`${rule.id}: required must be true or false`);
     for (const key of ["fromDay", "toDay"]) {
       if (rule[key] !== undefined && !Number.isFinite(rule[key])) fail(`${rule.id}: bad ${key}`);
@@ -67,61 +72,106 @@ function applyRule(rule, facts, grade, day) {
   return answers.includes(null) ? null : true;
 }
 
+/** Chance that a normally distributed value falls below z (Abramowitz-Stegun 26.2.17). */
+function normalBelow(z) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const tail = 0.3989422804 * Math.exp((-z * z) / 2) * t
+    * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - tail : tail;
+}
+
+/**
+ * How urgent a check-in is: roughly, how many classes look likely to be failed.
+ *
+ * Each mark is compared with how far marks still tend to move in the time left.
+ * Three points above passing is precarious in week 3 and fairly safe in the
+ * last week. Absences and classes failed last semester lower the room a
+ * student has, gradually, and matter less as the term runs out.
+ *
+ * It is for putting students in order. It is not a tested probability.
+ */
+function urgency({ margins, remaining, facts }, u) {
+  const left = Math.sqrt(remaining);
+  const rate = Math.max(facts.absence_rate.min, 0);
+  const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
+  const strain = left * (u.absence * Math.max(0, rate - u.absenceFrom) + u.failedClass * failed);
+  const total = margins.reduce(
+    (sum, margin) => sum + normalBelow((strain - margin) / (u.floor + u.spread * left)), 0,
+  );
+  return Number(total.toFixed(4));
+}
+
+const levelOf = (reasons) => (reasons.some((r) => r.strength === "strong") ? "strong_signs"
+  : reasons.length > 0 ? "some_signs" : null);
+
 function scoreOne(student, context, ruleset) {
-  const { facts, evidence, missing } = studentFacts(student, context, ruleset.settings);
+  const read = studentFacts(student, context, ruleset.settings);
   const met = [];
   let checked = 0;
   let blocked = false;
 
   for (const rule of ruleset.rules) {
-    const answer = applyRule(rule, facts, student.gradeLevel, context.schoolDaysElapsed);
+    const answer = applyRule(rule, read.facts, student.gradeLevel, context.schoolDaysElapsed);
     if (rule.required && answer === null) blocked = true;
     if (rule.required && typeof answer === "boolean") checked += 1;
     if (answer === true) met.push(rule);
   }
 
   // Rules that share a code describe one sign at different strengths. Only the
-  // strongest is kept, so the same absences are never counted twice.
+  // strongest is kept, so the same thing is never listed twice.
   met.sort((a, b) => (b.strength === "strong") - (a.strength === "strong"));
-  const reasons = met
-    .filter((rule, i) => met.findIndex(({ code }) => code === rule.code) === i)
-    .map(({ id, code, strength, when }) => ({
-      code, rule: id, strength, values: Object.assign({}, ...when.map(({ fact }) => evidence[fact])),
-    }));
-
-  const strong = reasons.filter((reason) => reason.strength === "strong").length;
-  // A warning sign counts even if other data is missing. "No signs" is only
-  // said when every required rule could actually be checked.
-  const level = strong > 0 ? "strong_signs"
-    : reasons.length > 0 ? "some_signs"
-      : blocked || checked === 0 ? "not_enough_data" : "no_signs";
+  const kept = met.filter((rule, i) => met.findIndex(({ code }) => code === rule.code) === i);
+  const reasons = kept.map(({ id, code, strength, when }) => ({
+    code,
+    rule: id,
+    strength,
+    values: Object.assign({}, ...when.map(({ fact }) => read.evidence[fact])),
+  }));
+  const absences = kept.filter(({ list }) => list === "attendance");
 
   return {
+    onGrades: kept.length > absences.length,
+    onAttendance: absences.length > 0,
+    rate: Math.max(read.facts.absence_rate.min, 0),
     result: {
       studentId: student.studentId,
-      level,
+      // A warning sign counts even if other data is missing. "No signs" is
+      // only said when every required rule could actually be checked.
+      level: levelOf(reasons) ?? (blocked || checked === 0 ? "not_enough_data" : "no_signs"),
       order: null,
-      flagged: reasons.length > 0,
-      score: level === "not_enough_data" ? null : reasons.length,
+      flagged: false,
+      score: read.margins.length === 0 ? null : urgency(read, ruleset.settings.urgency),
       // Not a probability until a version has been tested on real outcomes.
       risk: null,
+      attendance: { level: levelOf(absences), order: null, flagged: false },
       reasons,
-      missing,
+      missing: read.missing,
     },
-    sortKey: [
-      strong,
-      reasons.length,
-      Math.max(facts.courses_failing.min, 0),
-      Math.max(facts.absence_rate.min, 0),
-    ],
   };
 }
 
 /**
- * Score every student. Results keep the input order. `order` ranks the flagged
- * students from 1, by strong signs, then all signs, then failing courses, then
- * absence rate. Exact ties share a rank, so file order never looks like a
- * judgement. It is null for students who are not flagged.
+ * Number entries from 1, highest value first, and mark those within the list
+ * length. Exact ties share a number, so file order never looks like a
+ * judgement, and a tie at the end of the list keeps everyone in it.
+ */
+function rank(entries, valueOf, slotOf, length) {
+  const sorted = [...entries].sort((a, b) => valueOf(b) - valueOf(a));
+  sorted.forEach((entry, i) => {
+    const slot = slotOf(entry);
+    const tied = i > 0 && valueOf(sorted[i - 1]) === valueOf(entry);
+    slot.order = tied ? slotOf(sorted[i - 1]).order : i + 1;
+    slot.flagged = slot.order <= length;
+  });
+}
+
+/**
+ * Score every student. Results keep the input order.
+ *
+ * There are two lists. The check-in list holds students with a sign in their
+ * grades, now or last semester, most urgent first. The attendance list holds
+ * students missing school, by share of days missed. A student can be on both.
+ * Each is cut to context.listLength.
  */
 export function scoreAll(students, context, ruleset) {
   validateRuleset(ruleset);
@@ -134,20 +184,20 @@ export function scoreAll(students, context, ruleset) {
     seen.add(studentId);
   }
 
+  const chosen = context.listLength;
+  if (chosen !== null && chosen !== undefined && !(Number.isInteger(chosen) && chosen > 0)) {
+    throw new TypeError("listLength must be a whole number above 0, or null");
+  }
+  const listLength = chosen ?? Math.ceil(students.length * ruleset.settings.listShare);
+
   const scored = students.map((student) => scoreOne(student, context, ruleset));
-  const compare = (a, b) => {
-    const at = a.sortKey.findIndex((value, i) => value !== b.sortKey[i]);
-    return at === -1 ? 0 : b.sortKey[at] - a.sortKey[at];
-  };
-  const flagged = scored.filter(({ result }) => result.flagged).sort(compare);
-  flagged.forEach((entry, i) => {
-    const tied = i > 0 && compare(flagged[i - 1], entry) === 0;
-    entry.result.order = tied ? flagged[i - 1].result.order : i + 1;
-  });
+  rank(scored.filter((s) => s.onGrades), (s) => s.result.score ?? 0, (s) => s.result, listLength);
+  rank(scored.filter((s) => s.onAttendance), (s) => s.rate, (s) => s.result.attendance, listLength);
 
   return {
     scorer: { id: ruleset.id, version: ruleset.version, status: ruleset.status },
     target: ruleset.target,
+    listLength,
     // The cutoffs in force, so a stored prediction can always be explained.
     rules: structuredClone(ruleset),
     results: scored.map(({ result }) => result),
