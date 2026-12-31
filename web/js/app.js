@@ -1,10 +1,13 @@
-// The pages: start, check the columns, the list, one student.
+// The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
 import { absenceText, markText, missingText, nextStep, reasonText } from "./advice.js";
+import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
+import { inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
+import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring } from "./roster.js";
 import { sampleFiles } from "./sample.js";
 import { RULESET } from "../scoring/rules.js";
@@ -18,7 +21,7 @@ const LEVELS = [
 ];
 const LARGEST_FILE = 20 * 1024 * 1024;
 
-const start = () => ({ roster: null, records: [], results: new Map(), scorer: null, sample: false, unsaved: false, search: "", gradeLevel: "" });
+const start = () => ({ roster: null, records: [], results: new Map(), changes: null, scorer: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
 let state = start();
 // Files waiting on the column check. They replace nothing until that page is confirmed.
 let pending = null;
@@ -42,8 +45,9 @@ const select = (props, options, value) =>
 const button = (text, onclick, className = "") => h("button", { type: "button", onclick, className }, text);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function today() {
+function today(daysAgo = 0) {
   const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 // Results are matched to predictions by term, so the suggested name has to change each semester.
@@ -59,25 +63,33 @@ function say(message) {
 
 // ---- Moving between pages. The address never changes, so no student ID reaches browser history.
 
-function show(view, { push = true, keepPlace = false } = {}) {
-  if (push) history.pushState({ view }, "");
-  const scroll = scrollY;
-  const page = view.page === "student" ? studentPage(view.index) : view.page === "list" ? listPage() : view.page === "check" ? checkPage() : startPage();
-  $("main").replaceChildren(...page.filter(Boolean));
+const PAGES = { start: startPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, student: (view) => studentPage(view.index) };
+const TABS = [["week", "This week"], ["list", "All students"], ["results", "Semester results"]];
+
+let current = { page: "start" };
+
+function show(view, { push = true, scroll = 0, keepPlace = false } = {}) {
+  if (push) {
+    history.replaceState({ view: current, scroll: scrollY }, "");
+    history.pushState({ view }, "");
+  }
+  current = view;
+  if (keepPlace) scroll = scrollY;
+  $("main").replaceChildren(...PAGES[view.page](view).filter(Boolean));
   drawHeader();
-  if (keepPlace) return scrollTo(0, scroll);
-  scrollTo(0, 0);
+  scrollTo(0, scroll);
+  if (keepPlace) return;
   const title = $("main").querySelector("h1");
   title.tabIndex = -1;
-  title.focus();
+  title.focus({ preventScroll: true });
 }
 
 addEventListener("popstate", (event) => {
   let view = event.state?.view ?? { page: "start" };
-  if (view.page === "check" && !pending) view = { page: "list" };
-  if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "list" };
-  if (view.page === "list" && !state.roster) view = { page: "start" };
-  show(view, { push: false });
+  if (view.page === "check" && !pending) view = { page: "week" };
+  if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "week" };
+  if (!["start", "check"].includes(view.page) && !state.roster) view = { page: "start" };
+  show(view, { push: false, scroll: event.state?.scroll ?? 0 });
 });
 
 addEventListener("beforeunload", (event) => {
@@ -90,6 +102,13 @@ function drawHeader() {
   const { term, recordsDate } = state.roster.settings;
   $("where").textContent = `${state.sample ? "Made-up students" : term}, records from ${niceDate(recordsDate)}${state.unsaved ? ". Changes not saved" : ""}`;
   $("actions").replaceChildren(button("Save my work", save), filePicker("Open newer records"), button("Close", close));
+  $("tabs").replaceChildren(
+    ...TABS.map(([page, text]) => {
+      const tab = button(text, () => show({ page }), "link");
+      if (current.page === page) tab.setAttribute("aria-current", "page");
+      return tab;
+    }),
+  );
 }
 
 // ---- Opening, saving and closing
@@ -137,8 +156,8 @@ function openWork(text) {
   const work = log.fromWorkFile(text);
   state = { ...start(), ...work };
   // Adds nothing unless the rules have changed since the file was saved.
-  log.addPredictions(state.records, state.roster, score());
-  show({ page: "list" });
+  record();
+  show({ page: "week" });
 }
 
 function check(texts, sample) {
@@ -159,6 +178,23 @@ function score() {
   state.scorer = scored.scorer;
   state.results = new Map(scored.results.map((r) => [r.studentId, r]));
   return scored;
+}
+
+function record() {
+  log.addPredictions(state.records, state.roster, score());
+  state.changes = allChanges(state.records, state.roster);
+}
+
+// Gives the made-up students a past: records from three weeks ago, and some help since.
+function addSampleHistory(settings) {
+  const earlier = { ...settings, recordsDate: today(21), schoolDays: null };
+  state.roster = buildRoster(sampleFiles({ earlier: true }).map((f) => readTable(f.name, f.text)), earlier);
+  log.addPredictions(state.records, state.roster, score());
+  const flagged = state.roster.students.map((student) => ({ student, result: state.results.get(student.studentId) })).filter((e) => e.result.flagged).sort(inOrder);
+  const kinds = ["talked", "family", "teacher", "tutoring"];
+  flagged.slice(0, 8).forEach(({ student }, i) =>
+    log.addHelp(state.records, { studentId: student.studentId, term: settings.term, startedOn: today(18 - i), kind: kinds[i % 4], status: "completed", note: "" }),
+  );
 }
 
 function save() {
@@ -193,8 +229,8 @@ function startPage() {
   const drop = h(
     "div",
     { id: "drop" },
-    h("h1", {}, "Know which students to check in with first"),
-    h("p", {}, "Open the grades and attendance files you export from your student information system. You get a short list of students who may fail a class this semester, the reasons for each name, and a next step."),
+    h("h1", {}, "Know which students to see this week"),
+    h("p", {}, "Open the grades and attendance files you export from your student information system. You get a short list for the week of students who may fail a class this semester, with the reasons, what changed since last time, and a next step."),
     h("div", { className: "row" }, filePicker("Open files", "main"), button("Try it with made-up students", () => check(sampleFiles(), true))),
     h("p", { className: "soft" }, "You can choose more than one file at once, or drop them here. Files must be CSV. To carry on from last time, open the work file you saved."),
     h("h2", {}, "Student records stay on this computer"),
@@ -261,10 +297,12 @@ function checkPage() {
       const mixing = pending.sample !== state.sample;
       if (mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
       const records = mixing ? [] : state.records;
-      state = { ...start(), roster, records, sample: pending.sample, unsaved: state.unsaved };
-      log.addPredictions(state.records, roster, score());
+      state = { ...start(), records, sample: pending.sample, unsaved: state.unsaved, perWeek: state.perWeek };
+      if (state.sample && !records.length) addSampleHistory(settings);
+      state.roster = roster;
+      record();
       pending = null;
-      show({ page: "list" });
+      show({ page: "week" });
     } catch (error) {
       problem(error);
     }
@@ -284,9 +322,9 @@ function checkPage() {
       field("Term ends (optional)", input("termEnds", { type: "date" })),
       days,
     ),
-    h("div", { className: "row" }, button("Show my list", confirm, "main"), button("Cancel", () => {
+    h("div", { className: "row" }, button("Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
-      show({ page: state.roster ? "list" : "start" });
+      show({ page: state.roster ? "week" : "start" });
     })),
   ];
 }
@@ -295,54 +333,165 @@ const trialNotice = () =>
   state.scorer.status !== "active" &&
   h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They draw on published research but have not been tested on real student records, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
 
+const entries = () => state.roster.students.map((student, index) => ({ student, index, result: state.results.get(student.studentId) }));
+
+function studentRow({ student, index, result, seenOn }, { changeOnly = false } = {}) {
+  const change = state.changes.byStudent.get(student.studentId);
+  const last = log.helpFor(state.records, student.studentId)[0];
+  const why = result.reasons.map(reasonText);
+  if (missingText(result)) why.push(`No usable ${missingText(result)}`);
+  return h(
+    "li",
+    {},
+    h(
+      "button",
+      { type: "button", onclick: () => show({ page: "student", index }) },
+      h("span", {}, h("span", { className: "name" }, student.name), student.gradeLevel && h("span", { className: "small soft" }, `Grade ${student.gradeLevel}`)),
+      h(
+        "span",
+        {},
+        seenOn && h("span", { className: "seen" }, `Seen ${niceDate(seenOn)}`),
+        !changeOnly && why.map((w) => h("span", {}, w)),
+        change && (changeOnly ? change.notes.map((n) => h("span", {}, n)) : h("span", { className: "small" }, h("strong", {}, `${CHANGES[change.kind]}: `), change.notes.join(". "))),
+        !changeOnly && !seenOn && last && h("span", { className: "small soft" }, `${log.HELP_KINDS[last.kind]}, ${niceDate(last.startedOn)}`),
+      ),
+    ),
+  );
+}
+
+function fileNotices() {
+  const { issues, has } = state.roster;
+  const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
+  return [
+    absent && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
+    issues.length > 0 &&
+      h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`)),
+  ];
+}
+
+function weekPage() {
+  const { settings } = state.roster;
+  const all = entries();
+  const plan = weeklyPlan(all, state.records, { recordsDate: settings.recordsDate, perWeek: state.perWeek, today: today() });
+  for (const { student } of plan.chosen) log.markShown(log.predictionFor(state.records, student.studentId, settings.term));
+  const seen = plan.chosen.filter((e) => e.seenOn).length;
+  const left = plan.chosen.length - seen;
+  const unknown = all.filter((e) => e.result.level === "not_enough_data").length;
+  const { since, byStudent, gone } = state.changes;
+
+  const perWeek = h("input", {
+    id: "per-week",
+    type: "number",
+    min: 1,
+    max: 200,
+    value: state.perWeek,
+    onchange: (e) => {
+      if (!log.validPerWeek(Number(e.target.value))) return e.target.reportValidity();
+      state.perWeek = Number(e.target.value);
+      show({ page: "week" }, { push: false, keepPlace: true });
+      $("per-week").focus();
+    },
+  });
+
+  const rest = [
+    plan.tied > 0 && `${plural(plan.tied, "more student")} ${plan.tied === 1 ? "ranks" : "rank"} the same as the last one here. Names decided the cut.`,
+    plan.waiting > 0 && `${plural(plan.waiting, "flagged student")} ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
+    plan.seenEarlier > 0 && `${plural(plan.seenEarlier, "flagged student")} you saw in an earlier week will come back if newer records still show warning signs.`,
+    unknown > 0 && `${plural(unknown, "student")} ${unknown === 1 ? "has" : "have"} too little information to judge.`,
+  ].filter(Boolean);
+
+  const groups = Object.entries(CHANGES).map(([kind, title]) => {
+    const members = all.filter((e) => byStudent.get(e.student.studentId)?.kind === kind).sort(inOrder);
+    return members.length > 0 && h("details", { className: "group" }, h("summary", {}, h("h3", {}, title, h("span", { className: "count" }, ` ${members.length}`))), h("ul", { className: "students" }, members.map((e) => studentRow(e, { changeOnly: true }))));
+  });
+
+  return [
+    h("h1", {}, left ? `${plural(left, "student")} to see this week` : seen ? "You have seen everyone on this week's list" : "No one to see this week"),
+    h("p", { className: "soft" }, `Week of ${niceDate(weekStart(today()))}.${seen ? ` ${seen} of ${plan.chosen.length} seen.` : ""}`),
+    since && h("p", { className: "soft" }, `Since ${niceDate(since)}: ${Object.entries(CHANGES).map(([kind, title]) => `${[...byStudent.values()].filter((c) => c.kind === kind).length} ${title.toLowerCase()}`).join(", ")}.`),
+    trialNotice(),
+    ...fileNotices(),
+    h("div", { className: "fields" }, field("Students I can see in a week", perWeek)),
+    plan.chosen.length > 0 && h("ul", { className: "students" }, plan.chosen.map((e) => studentRow(e))),
+    h("div", { className: "after" }, rest.map((t) => h("p", { className: "small soft" }, t)), button("See all students", () => show({ page: "list" }), "link")),
+    h("h2", {}, since ? `What changed since ${niceDate(since)}` : "What changed"),
+    !since && h("p", { className: "soft" }, "Open newer records later this semester to see who is newly failing, slipping or recovering."),
+    since && !byStudent.size && h("p", { className: "soft" }, "No clear changes."),
+    ...groups,
+    gone.length > 0 && h("p", { className: "small soft" }, `${plural(gone.length, "student")} in the last records ${gone.length === 1 ? "is" : "are"} not in these: ID ${gone.slice(0, 20).join(", ")}${gone.length > 20 ? " and others" : ""}.`),
+  ];
+}
+
+function resultsPage() {
+  const { term } = state.roster.settings;
+  const results = semesterResults(state.records, term);
+  const { fGrades: f, missed: m, students, helped, waiting } = results;
+  const known = new Map(entries().map((e) => [e.student.studentId, e]));
+  if (!helped) {
+    return [h("h1", {}, `Results for ${term}`), h("p", {}, "Nothing to show yet. Record the help you give on a student's page, then open newer records. This page compares F grades and absences before and after.")];
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(summaryText(results, term));
+      say("Copied. It has totals only, with no names or IDs.");
+    } catch {
+      say("Your browser did not allow copying.");
+    }
+  };
+  const headings = (...names) => h("thead", {}, h("tr", {}, names.map((n) => h("th", { scope: "col" }, n))));
+  const line = (name, ...values) => h("tr", {}, h("th", { scope: "row" }, name), values.map((v) => h("td", {}, v)));
+  const days = (x) => (x ? percent(x.missed / x.days) : "Not known");
+  const byName = students.map((s) => ({ ...s, name: known.get(s.studentId)?.student.name ?? `Student ${s.studentId}` })).sort((a, b) => a.name.localeCompare(b.name));
+  return [
+    h("h1", {}, `Results for ${term}`),
+    h("p", { className: "soft" }, `${plural(helped, "student")} helped. ${students.length} can be compared, because there are records from before and after the first help.`),
+    students.length > 0 && h("table", { className: "numbers" }, headings("All together", "Before", "After", "Change"), h("tbody", {}, f.students > 0 && line("F grades", f.before, f.after, percentChange(f.before, f.after)), m.students > 0 && line("School days missed", percent(m.before), percent(m.after), percentChange(m.before, m.after)))),
+    h("div", { className: "notice" }, h("p", {}, CAUTION)),
+    h("p", { className: "small soft" }, `F grades compare only classes graded both times${f.students < students.length ? `, for ${plural(f.students, "student")}` : ""}. Days missed compare the term up to the help with the days since those records${m.students < students.length ? `, for ${plural(m.students, "student")}` : ""}.${waiting ? ` ${plural(waiting, "student")} could not be compared yet.` : ""}`),
+    h("div", { className: "row" }, button("Copy totals for a report", copy, "main")),
+    h("h2", {}, "Help given"),
+    h("table", { className: "numbers" }, h("tbody", {}, results.kinds.map(([k, n]) => line(log.HELP_KINDS[k], n)))),
+    results.outcomes.length > 0 && h("h2", {}, "How the term ended, where recorded"),
+    results.outcomes.length > 0 && h("table", { className: "numbers" }, h("tbody", {}, results.outcomes.map(([k, n]) => line(log.RESULTS[k], n)))),
+    students.length > 0 && h("h2", {}, "Each student"),
+    students.length > 0 &&
+      h(
+        "table",
+        { className: "numbers" },
+        headings("Student", "F grades", "Days missed"),
+        h("tbody", {}, byName.map((s) => line(s.name, s.courses ? `${s.failedBefore} then ${s.failedAfter}` : "Not known", s.absences ? `${days(s.absences.before)} then ${days(s.absences.after)}` : "Not known"))),
+      ),
+  ];
+}
+
 function listPage() {
-  const { students, settings, issues, has } = state.roster;
+  const { students, settings } = state.roster;
   const levels = [...new Set(students.map((s) => s.gradeLevel).filter(Boolean))].sort((a, b) => a - b);
   const groups = h("div", {});
 
   const draw = () => {
     const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = students
-      .map((student, index) => ({ student, index, result: state.results.get(student.studentId) }))
+    const shown = entries()
       .filter(({ student: s }) => (!state.gradeLevel || s.gradeLevel === Number(state.gradeLevel)) && words.every((w) => `${s.name} ${s.studentId}`.toLowerCase().includes(w)))
-      .sort((a, b) => (a.result.order ?? 0) - (b.result.order ?? 0) || a.student.name.localeCompare(b.student.name));
+      .sort(inOrder);
     groups.replaceChildren(
       ...LEVELS.map(([level, title]) => {
         const members = shown.filter((x) => x.result.level === level);
         if (!members.length) return "";
         const open = level === "strong_signs" || level === "some_signs" || words.length > 0;
-        return h("details", { className: "group", open }, h("summary", {}, h("h2", {}, title, h("span", { className: "count" }, ` ${members.length}`))), h("ul", { className: "students" }, members.map(studentRow)));
+        return h("details", { className: "group", open }, h("summary", {}, h("h2", {}, title, h("span", { className: "count" }, ` ${members.length}`))), h("ul", { className: "students" }, members.map((e) => studentRow(e))));
       }),
       shown.length ? "" : h("p", { className: "soft" }, "No students match."),
     );
   };
 
-  const studentRow = ({ student, index, result }) => {
-    const last = log.helpFor(state.records, student.studentId)[0];
-    const why = result.reasons.map(reasonText);
-    if (missingText(result)) why.push(`No usable ${missingText(result)}`);
-    return h(
-      "li",
-      {},
-      h(
-        "button",
-        { type: "button", onclick: () => show({ page: "student", index }) },
-        h("span", {}, h("span", { className: "name" }, student.name), student.gradeLevel && h("span", { className: "small soft" }, `Grade ${student.gradeLevel}`)),
-        h("span", {}, why.map((w) => h("span", {}, w)), last && h("span", { className: "small soft" }, `${log.HELP_KINDS[last.kind]}, ${niceDate(last.startedOn)}`)),
-      ),
-    );
-  };
-
   draw();
-  const first = [...state.results.values()].filter((r) => r.level === "strong_signs").length;
-  const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
+  const first = [...state.results.values()].some((r) => r.flagged);
   return [
-    h("h1", {}, first ? `${plural(first, "student")} to check in with first` : "No one stands out in these records"),
-    h("p", { className: "soft" }, `From ${plural(students.length, "student")}. A grade below ${settings.passingMark}% counts as failing.`),
+    h("h1", {}, first ? `All ${plural(students.length, "student")}` : "No one stands out in these records"),
+    h("p", { className: "soft" }, `A grade below ${settings.passingMark}% counts as failing.`),
     trialNotice(),
-    absent && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
-    issues.length > 0 &&
-      h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`)),
+    ...fileNotices(),
     h(
       "div",
       { className: "fields" },
@@ -365,6 +514,7 @@ function studentPage(index) {
   const review = prediction && log.reviewFor(state.records, prediction.id)?.verdict;
   const verdicts = result.flagged ? ["agree", "already_known", "not_a_concern"] : ["agree", "missed_student"];
   const help = log.helpFor(state.records, studentId);
+  const change = state.changes.byStudent.get(studentId);
   const outcome = log.outcomeFor(state.records, studentId, term);
 
   const kind = select({ onchange: () => (statusField.hidden = kind.value === "none") }, Object.entries(log.HELP_KINDS));
@@ -395,7 +545,7 @@ function studentPage(index) {
 
   const daysEnrolled = student.daysEnrolled ?? settings.schoolDays;
   return [
-    button("Back to the list", () => show({ page: "list" }), "link"),
+    button("Back", () => history.back(), "link"),
     h("h1", {}, student.name),
     h("p", { className: "soft" }, [student.gradeLevel && `Grade ${student.gradeLevel}`, `ID ${studentId}`, LEVELS.find(([l]) => l === result.level)[1]].filter(Boolean).join(", ")),
     trialNotice(),
@@ -404,8 +554,13 @@ function studentPage(index) {
       ? h("ul", {}, result.reasons.map((r) => h("li", {}, reasonText(r))))
       : h("p", {}, result.level === "no_signs" ? "No warning signs in these records." : "There is not enough here to say."),
     missingText(result) && h("p", { className: "soft" }, `No usable ${missingText(result)} in these records.`),
+    change && h("h2", {}, `${CHANGES[change.kind]} since ${niceDate(change.since)}`),
+    change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
     h("h2", {}, "Suggested next step"),
     h("p", { className: "step" }, nextStep(result)),
+    h("h2", {}, "Help given"),
+    help.length ? h("ul", {}, help.map((x) => h("li", {}, `${niceDate(x.startedOn)}: ${log.HELP_KINDS[x.kind]}${x.status ? ` (${log.HELP_STATUS[x.status].toLowerCase()})` : ""}${x.note ? `. ${x.note}` : ""}`))) : h("p", { className: "soft" }, "Nothing recorded yet."),
+    h("form", { onsubmit: addHelp }, h("div", { className: "fields" }, field("What", kind), statusField, field("Date", date), field("Note (optional)", note, "wide")), h("button", { type: "submit" }, "Add")),
     h("h2", {}, "Does this match what you know?"),
     h("div", { className: "row" }, verdicts.map((v) => {
       const b = button(log.VERDICTS[v], () => {
@@ -418,9 +573,6 @@ function studentPage(index) {
     h("h2", {}, "Records"),
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
     student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, markText(c.mark)))))),
-    h("h2", {}, "Help given"),
-    help.length ? h("ul", {}, help.map((x) => h("li", {}, `${niceDate(x.startedOn)}: ${log.HELP_KINDS[x.kind]}${x.status ? ` (${log.HELP_STATUS[x.status].toLowerCase()})` : ""}${x.note ? `. ${x.note}` : ""}`))) : h("p", { className: "soft" }, "Nothing recorded yet."),
-    h("form", { onsubmit: addHelp }, h("div", { className: "fields" }, field("What", kind), statusField, field("Date", date), field("Note (optional)", note, "wide")), h("button", { type: "submit" }, "Add")),
     h("h2", {}, "How the term ended"),
     h("p", { className: "soft" }, "Fill this in once final grades are out. A later version will use it to learn when it was right."),
     h("form", { onsubmit: addOutcome }, h("div", { className: "fields" }, field("Result", ended), counts), h("button", { type: "submit" }, "Record result")),

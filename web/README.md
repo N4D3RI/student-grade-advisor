@@ -1,6 +1,6 @@
 # Counselor website
 
-Open a grades file and an attendance file, and see which high school students to check in with first, why, and what to try next.
+Open a grades file and an attendance file, and see which high school students to see this week, why, what changed since last time, and what to try next. At the end of the semester, see F grades and absences before and after the help you gave.
 
 **First version, not ready for real students.** The scoring rules are on trial and the next steps are placeholders.
 
@@ -36,13 +36,22 @@ CSV exports, with one row per student and class for grades, and one row per stud
 | --- | --- |
 | `js/csv.js`, `js/columns.js`, `js/roster.js` | Read files, match columns, build one entry per student |
 | [`scoring/`](scoring/README.md) | Decide who shows warning signs. Replaceable, and never given a name |
+| `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
+| `js/changes.js` | Compare with earlier records: newly failing, slipping, recovering |
+| `js/results.js` | F grades and absences before and after help |
 | `js/advice.js` | Put reasons into words and suggest a next step |
 | `js/records.js` | Keep predictions, feedback, help and results |
 | `js/app.js` | The pages |
 
+## How the week, changes and results work
+
+* **This week** takes the scoring order as it is and shows as many students as the counselor asks for. A student seen in an earlier week steps aside so the next one gets a turn, and comes back if newer records still show warning signs.
+* **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
+* **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
+
 ## The work file
 
-JSON with `format`, `formatVersion`, `roster` and `records`. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student who was not flagged is first opened.
+JSON with `format`, `formatVersion`, `perWeek`, `roster` and `records`. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student who was not flagged is first put on the weekly list or opened.
 
 | Type | What it holds |
 | --- | --- |

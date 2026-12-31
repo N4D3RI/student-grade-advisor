@@ -35,6 +35,10 @@ export const VERDICTS = {
   missed_student: "This student needs help",
 };
 
+// How many students a counselor sees in a week, until they say otherwise.
+export const PER_WEEK = 10;
+export const validPerWeek = (n) => Number.isInteger(n) && n >= 1 && n <= 200;
+
 const now = () => new Date().toISOString();
 const stamp = (type) => ({ type, id: crypto.randomUUID(), recordedOn: now() });
 const latest = (records, type, studentId, term) =>
@@ -55,13 +59,13 @@ function helpAlreadyActive(records, studentId, term) {
 // One prediction for every student, including those with no signs and those with too little
 // data. Without them, nobody could later count the students the tool missed.
 export function addPredictions(records, roster, scored) {
-  const { term, termEnds, recordsDate, schoolDays } = roster.settings;
+  const { term, termEnds, recordsDate, schoolDays, passingMark } = roster.settings;
   const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
   const { scorer, target, rules } = scored;
 
   roster.students.forEach((student, i) => {
     const { level, order, flagged, score, risk, reasons, missing } = scored.results[i];
-    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays };
+    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
     // The id is built from its contents, so opening the same file again adds nothing.
@@ -116,8 +120,8 @@ export function addOutcome(records, { studentId, term, termEnds, result, courses
   records.push({ ...stamp("outcome"), supersedes, term, periodEnd: termEnds || null, studentId, target: prediction?.target ?? null, result, coursesFailed, coursesTaken, source: "counselor" });
 }
 
-export function toWorkFile({ roster, records, sample }) {
-  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, roster, records });
+export function toWorkFile({ roster, records, sample, perWeek }) {
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, perWeek, roster, records });
 }
 
 export function fromWorkFile(text) {
@@ -132,7 +136,7 @@ export function fromWorkFile(text) {
   if (!validRoster(data.roster) || !Array.isArray(data.records) || !data.records.every(validRecord)) {
     throw new FileProblem("This saved work file is damaged and could not be opened.");
   }
-  return { roster: data.roster, records: data.records, sample: data.sample === true };
+  return { roster: data.roster, records: data.records, sample: data.sample === true, perWeek: validPerWeek(data.perWeek) ? data.perWeek : PER_WEEK };
 }
 
 const text = (...values) => values.every((v) => typeof v === "string");
@@ -162,5 +166,5 @@ function validRecord(r) {
   if (r.type === "help") return text(r.startedOn, r.note) && Object.hasOwn(HELP_KINDS, r.kind) && (r.status === null || Object.hasOwn(HELP_STATUS, r.status));
   if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken);
   if (r.type === "review") return Object.hasOwn(VERDICTS, r.verdict);
-  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs);
+  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && numberOrNull(r.inputs.schoolDaysElapsed);
 }

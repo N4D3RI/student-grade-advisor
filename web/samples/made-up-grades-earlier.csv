@@ -1,0 +1,296 @@
+Student ID,Student Name,Grade Level,Course,Current Grade
+S1001,Ava Brooks,9,Algebra 1,74
+S1001,Ava Brooks,9,Biology,68
+S1001,Ava Brooks,9,English 9,67
+S1001,Ava Brooks,9,World History,64
+S1001,Ava Brooks,9,Spanish 1,70
+S1002,Mateo Haddad,9,Algebra 1,95
+S1002,Mateo Haddad,9,Biology,84
+S1002,Mateo Haddad,9,English 9,89
+S1002,Mateo Haddad,9,World History,79
+S1002,Mateo Haddad,9,Spanish 1,85
+S1003,Priya Pereira,9,Algebra 1,90
+S1003,Priya Pereira,9,Biology,97
+S1003,Priya Pereira,9,English 9,97
+S1003,Priya Pereira,9,World History,89
+S1003,Priya Pereira,9,Spanish 1,95
+S1004,Jordan Ellis,9,Algebra 1,63
+S1004,Jordan Ellis,9,Biology,72
+S1004,Jordan Ellis,9,English 9,77
+S1004,Jordan Ellis,9,World History,62
+S1004,Jordan Ellis,9,Spanish 1,78
+S1005,Lena Lindqvist,11,Algebra 2,78
+S1005,Lena Lindqvist,11,Physics,89
+S1005,Lena Lindqvist,11,English 11,83
+S1005,Lena Lindqvist,11,US History,79
+S1005,Lena Lindqvist,11,Art,72
+S1006,Omar Rivera,10,Geometry,77
+S1006,Omar Rivera,10,Chemistry,71
+S1006,Omar Rivera,10,English 10,76
+S1006,Omar Rivera,10,World History,74
+S1006,Omar Rivera,10,Spanish 2,65
+S1007,Grace Kim,10,Geometry,56
+S1007,Grace Kim,10,Chemistry,60
+S1007,Grace Kim,10,English 10,66
+S1007,Grace Kim,10,World History,52
+S1007,Grace Kim,10,Spanish 2,61
+S1008,Tyrell Walsh,10,Geometry,71
+S1008,Tyrell Walsh,10,Chemistry,72
+S1008,Tyrell Walsh,10,English 10,75
+S1008,Tyrell Walsh,10,World History,80
+S1008,Tyrell Walsh,10,Spanish 2,86
+S1009,Mei Novak,10,Geometry,77
+S1009,Mei Novak,10,Chemistry,83
+S1009,Mei Novak,10,English 10,75
+S1009,Mei Novak,10,World History,86
+S1009,Mei Novak,10,Spanish 2,73
+S1010,Lucas Okafor,12,Statistics,84
+S1010,Lucas Okafor,12,Environmental Science,85
+S1010,Lucas Okafor,12,English 12,95
+S1010,Lucas Okafor,12,Government,82
+S1010,Lucas Okafor,12,Economics,83
+S1011,Nadia Shah,10,Geometry,81
+S1011,Nadia Shah,10,Chemistry,69
+S1011,Nadia Shah,10,English 10,62
+S1011,Nadia Shah,10,World History,76
+S1011,Nadia Shah,10,Spanish 2,69
+S1012,Caleb Coleman,9,Algebra 1,70
+S1012,Caleb Coleman,9,Biology,80
+S1012,Caleb Coleman,9,English 9,71
+S1012,Caleb Coleman,9,World History,73
+S1012,Caleb Coleman,9,Spanish 1,71
+S1013,Rosa Rivera,9,Algebra 1,85
+S1013,Rosa Rivera,9,Biology,85
+S1013,Rosa Rivera,9,English 9,87
+S1013,Rosa Rivera,9,World History,83
+S1013,Rosa Rivera,9,Spanish 1,81
+S1014,Ethan Kim,11,Algebra 2,79
+S1014,Ethan Kim,11,Physics,85
+S1014,Ethan Kim,11,English 11,79
+S1014,Ethan Kim,11,US History,76
+S1014,Ethan Kim,11,Art,76
+S1015,Zoe Walsh,10,Geometry,75
+S1015,Zoe Walsh,10,Chemistry,66
+S1015,Zoe Walsh,10,English 10,75
+S1015,Zoe Walsh,10,World History,78
+S1015,Zoe Walsh,10,Spanish 2,76
+S1016,Samir Novak,11,Algebra 2,83
+S1016,Samir Novak,11,Physics,75
+S1016,Samir Novak,11,English 11,77
+S1016,Samir Novak,11,US History,79
+S1016,Samir Novak,11,Art,80
+S1017,Hannah Okafor,9,Algebra 1,83
+S1017,Hannah Okafor,9,Biology,93
+S1017,Hannah Okafor,9,English 9,100
+S1017,Hannah Okafor,9,World History,94
+S1017,Hannah Okafor,9,Spanish 1,89
+S1019,Imani Coleman,9,Algebra 1,65
+S1019,Imani Coleman,9,Biology,76
+S1019,Imani Coleman,9,English 9,77
+S1019,Imani Coleman,9,World History,64
+S1019,Imani Coleman,9,Spanish 1,71
+S1020,Noah Brooks,10,Geometry,65
+S1020,Noah Brooks,10,Chemistry,76
+S1020,Noah Brooks,10,English 10,71
+S1020,Noah Brooks,10,World History,81
+S1020,Noah Brooks,10,Spanish 2,68
+S1021,Ava Haddad,11,Algebra 2,84
+S1021,Ava Haddad,11,Physics,68
+S1021,Ava Haddad,11,English 11,77
+S1021,Ava Haddad,11,US History,85
+S1021,Ava Haddad,11,Art,83
+S1022,Mateo Pereira,9,Algebra 1,81
+S1022,Mateo Pereira,9,Biology,85
+S1022,Mateo Pereira,9,English 9,77
+S1022,Mateo Pereira,9,World History,83
+S1022,Mateo Pereira,9,Spanish 1,77
+S1023,Priya Ellis,9,Algebra 1,88
+S1023,Priya Ellis,9,Biology,67
+S1023,Priya Ellis,9,English 9,76
+S1023,Priya Ellis,9,World History,81
+S1023,Priya Ellis,9,Spanish 1,70
+S1024,Jordan Lindqvist,12,Statistics,78
+S1024,Jordan Lindqvist,12,Environmental Science,89
+S1024,Jordan Lindqvist,12,English 12,77
+S1024,Jordan Lindqvist,12,Government,80
+S1024,Jordan Lindqvist,12,Economics,81
+S1025,Lena Shah,11,Algebra 2,75
+S1025,Lena Shah,11,Physics,74
+S1025,Lena Shah,11,English 11,81
+S1025,Lena Shah,11,US History,82
+S1025,Lena Shah,11,Art,73
+S1026,Omar Coleman,11,Algebra 2,70
+S1026,Omar Coleman,11,Physics,69
+S1026,Omar Coleman,11,English 11,68
+S1026,Omar Coleman,11,US History,73
+S1026,Omar Coleman,11,Art,76
+S1027,Grace Brooks,10,Geometry,81
+S1027,Grace Brooks,10,Chemistry,84
+S1027,Grace Brooks,10,English 10,79
+S1027,Grace Brooks,10,World History,78
+S1027,Grace Brooks,10,Spanish 2,82
+S1028,Tyrell Haddad,9,Algebra 1,78
+S1028,Tyrell Haddad,9,Biology,87
+S1028,Tyrell Haddad,9,English 9,82
+S1028,Tyrell Haddad,9,World History,77
+S1028,Tyrell Haddad,9,Spanish 1,92
+S1029,Mei Pereira,12,Statistics,83
+S1029,Mei Pereira,12,Environmental Science,93
+S1029,Mei Pereira,12,English 12,89
+S1029,Mei Pereira,12,Government,81
+S1029,Mei Pereira,12,Economics,92
+S1030,Lucas Ellis,12,Statistics,65
+S1030,Lucas Ellis,12,Environmental Science,65
+S1030,Lucas Ellis,12,English 12,70
+S1030,Lucas Ellis,12,Government,57
+S1030,Lucas Ellis,12,Economics,62
+S1031,Nadia Lindqvist,10,Geometry,74
+S1031,Nadia Lindqvist,10,Chemistry,82
+S1031,Nadia Lindqvist,10,English 10,76
+S1031,Nadia Lindqvist,10,World History,78
+S1031,Nadia Lindqvist,10,Spanish 2,85
+S1032,Caleb Rivera,11,Algebra 2,72
+S1032,Caleb Rivera,11,Physics,74
+S1032,Caleb Rivera,11,English 11,76
+S1032,Caleb Rivera,11,US History,85
+S1032,Caleb Rivera,11,Art,69
+S1033,Rosa Kim,12,Statistics,97
+S1033,Rosa Kim,12,Environmental Science,90
+S1033,Rosa Kim,12,English 12,82
+S1033,Rosa Kim,12,Government,97
+S1033,Rosa Kim,12,Economics,96
+S1034,Ethan Walsh,11,Algebra 2,82
+S1034,Ethan Walsh,11,Physics,72
+S1034,Ethan Walsh,11,English 11,79
+S1034,Ethan Walsh,11,US History,84
+S1034,Ethan Walsh,11,Art,86
+S1035,Zoe Novak,11,Algebra 2,70
+S1035,Zoe Novak,11,Physics,61
+S1035,Zoe Novak,11,English 11,75
+S1035,Zoe Novak,11,US History,67
+S1035,Zoe Novak,11,Art,57
+S1036,Samir Okafor,12,Statistics,60
+S1036,Samir Okafor,12,Environmental Science,66
+S1036,Samir Okafor,12,English 12,69
+S1036,Samir Okafor,12,Government,57
+S1036,Samir Okafor,12,Economics,62
+S1037,Hannah Ellis,10,Geometry,92
+S1037,Hannah Ellis,10,Chemistry,93
+S1037,Hannah Ellis,10,English 10,80
+S1037,Hannah Ellis,10,World History,93
+S1037,Hannah Ellis,10,Spanish 2,84
+S1038,Diego Lindqvist,12,Statistics,99
+S1038,Diego Lindqvist,12,Environmental Science,79
+S1038,Diego Lindqvist,12,English 12,82
+S1038,Diego Lindqvist,12,Government,79
+S1038,Diego Lindqvist,12,Economics,88
+S1039,Imani Rivera,12,Statistics,77
+S1039,Imani Rivera,12,Environmental Science,91
+S1039,Imani Rivera,12,English 12,84
+S1039,Imani Rivera,12,Government,82
+S1039,Imani Rivera,12,Economics,81
+S1040,Noah Kim,12,Statistics,76
+S1040,Noah Kim,12,Environmental Science,82
+S1040,Noah Kim,12,English 12,82
+S1040,Noah Kim,12,Government,72
+S1040,Noah Kim,12,Economics,75
+S1041,Ava Walsh,10,Geometry,56
+S1041,Ava Walsh,10,Chemistry,63
+S1041,Ava Walsh,10,English 10,63
+S1041,Ava Walsh,10,World History,54
+S1041,Ava Walsh,10,Spanish 2,74
+S1042,Mateo Novak,11,Algebra 2,89
+S1042,Mateo Novak,11,Physics,89
+S1042,Mateo Novak,11,English 11,90
+S1042,Mateo Novak,11,US History,81
+S1042,Mateo Novak,11,Art,81
+S1043,Priya Okafor,9,Algebra 1,74
+S1043,Priya Okafor,9,Biology,87
+S1043,Priya Okafor,9,English 9,85
+S1043,Priya Okafor,9,World History,84
+S1043,Priya Okafor,9,Spanish 1,77
+S1044,Jordan Shah,11,Algebra 2,75
+S1044,Jordan Shah,11,Physics,65
+S1044,Jordan Shah,11,English 11,80
+S1044,Jordan Shah,11,US History,71
+S1044,Jordan Shah,11,Art,63
+S1045,Lena Coleman,11,Algebra 2,71
+S1045,Lena Coleman,11,Physics,68
+S1045,Lena Coleman,11,English 11,64
+S1045,Lena Coleman,11,US History,70
+S1045,Lena Coleman,11,Art,64
+S1046,Omar Brooks,9,Algebra 1,92
+S1046,Omar Brooks,9,Biology,92
+S1046,Omar Brooks,9,English 9,85
+S1046,Omar Brooks,9,World History,98
+S1046,Omar Brooks,9,Spanish 1,95
+S1047,Grace Haddad,10,Geometry,71
+S1047,Grace Haddad,10,Chemistry,82
+S1047,Grace Haddad,10,English 10,67
+S1047,Grace Haddad,10,World History,94
+S1047,Grace Haddad,10,Spanish 2,76
+S1048,Tyrell Pereira,12,Statistics,83
+S1048,Tyrell Pereira,12,Environmental Science,76
+S1048,Tyrell Pereira,12,English 12,71
+S1048,Tyrell Pereira,12,Government,80
+S1048,Tyrell Pereira,12,Economics,74
+S1049,Mei Novak,10,Geometry,74
+S1049,Mei Novak,10,Chemistry,71
+S1049,Mei Novak,10,English 10,75
+S1049,Mei Novak,10,World History,74
+S1049,Mei Novak,10,Spanish 2,74
+S1050,Lucas Okafor,9,Algebra 1,62
+S1050,Lucas Okafor,9,Biology,59
+S1050,Lucas Okafor,9,English 9,66
+S1050,Lucas Okafor,9,World History,67
+S1050,Lucas Okafor,9,Spanish 1,54
+S1051,Nadia Shah,12,Statistics,77
+S1051,Nadia Shah,12,Environmental Science,86
+S1051,Nadia Shah,12,English 12,72
+S1051,Nadia Shah,12,Government,86
+S1051,Nadia Shah,12,Economics,72
+S1052,Caleb Coleman,11,Algebra 2,80
+S1052,Caleb Coleman,11,Physics,74
+S1052,Caleb Coleman,11,English 11,71
+S1052,Caleb Coleman,11,US History,75
+S1052,Caleb Coleman,11,Art,76
+S1053,Rosa Brooks,9,Algebra 1,69
+S1053,Rosa Brooks,9,Biology,64
+S1053,Rosa Brooks,9,English 9,60
+S1053,Rosa Brooks,9,World History,69
+S1053,Rosa Brooks,9,Spanish 1,67
+S1054,Ethan Haddad,12,Statistics,70
+S1054,Ethan Haddad,12,Environmental Science,69
+S1054,Ethan Haddad,12,English 12,66
+S1054,Ethan Haddad,12,Government,68
+S1054,Ethan Haddad,12,Economics,69
+S1055,Zoe Pereira,9,Algebra 1,68
+S1055,Zoe Pereira,9,Biology,84
+S1055,Zoe Pereira,9,English 9,76
+S1055,Zoe Pereira,9,World History,71
+S1055,Zoe Pereira,9,Spanish 1,75
+S1056,Samir Ellis,11,Algebra 2,71
+S1056,Samir Ellis,11,Physics,77
+S1056,Samir Ellis,11,English 11,78
+S1056,Samir Ellis,11,US History,59
+S1056,Samir Ellis,11,Art,79
+S1057,Hannah Lindqvist,10,Geometry,63
+S1057,Hannah Lindqvist,10,Chemistry,72
+S1057,Hannah Lindqvist,10,English 10,61
+S1057,Hannah Lindqvist,10,World History,74
+S1057,Hannah Lindqvist,10,Spanish 2,75
+S1058,Diego Rivera,11,Algebra 2,83
+S1058,Diego Rivera,11,Physics,86
+S1058,Diego Rivera,11,English 11,78
+S1058,Diego Rivera,11,US History,88
+S1058,Diego Rivera,11,Art,75
+S1059,Imani Kim,10,Geometry,71
+S1059,Imani Kim,10,Chemistry,78
+S1059,Imani Kim,10,English 10,70
+S1059,Imani Kim,10,World History,78
+S1059,Imani Kim,10,Spanish 2,63
+S1060,Noah Walsh,12,Statistics,72
+S1060,Noah Walsh,12,Environmental Science,74
+S1060,Noah Walsh,12,English 12,72
+S1060,Noah Walsh,12,Government,77
+S1060,Noah Walsh,12,Economics,80
