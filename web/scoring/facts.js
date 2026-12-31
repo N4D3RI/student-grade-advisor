@@ -47,6 +47,9 @@ function readNumber(raw, field, low, high, missing) {
 // the exact percent, so these are the middle of the usual ten-point bands.
 const LETTER_MARGIN = { A: 35, B: 25, C: 15, D: 5, E: -10, F: -10 };
 
+/** Last year's GPA, up to 5, as the percent it usually stands for: 3.0 is 85, 2.0 is 75. */
+const gpaPercent = (gpa) => 55 + 10 * gpa;
+
 /**
  * Read one mark. Returns { margin, percent }, or null when it is unusable.
  * margin is points above passing, negative when failing. percent is null for
@@ -152,15 +155,15 @@ function readAttendance(student, context, missing) {
 /**
  * Marks worth checking before anyone acts on them: very low, while most of the
  * student's other marks pass. Two others are needed to compare with. A real
- * zero looks the same, so this never changes how the student is scored.
+ * zero looks the same, so the counselor is asked, and `confirmed` settles it.
  */
 function marksToCheck(courses, checkBelow) {
   const read = courses.filter((course) => course.read);
   return read.filter((course) => {
-    if (course.read.percent === null || course.read.percent >= checkBelow || course.read.margin >= 0) return false;
+    if (course.confirmed || course.read.percent === null || course.read.percent >= checkBelow || course.read.margin >= 0) return false;
     const others = read.filter((other) => other !== course);
     return others.length >= 2 && others.filter((o) => o.read.margin >= 0).length > others.length / 2;
-  }).map(({ name, mark }) => ({ name, mark }));
+  });
 }
 
 export function studentFacts(student, context, settings) {
@@ -172,15 +175,16 @@ export function studentFacts(student, context, settings) {
 
   const listed = Array.isArray(student.courses) ? student.courses : [];
   if (listed.length === 0) missing.push({ field: "courses", reason: "not_given" });
-  const courses = listed.map(({ name = null, mark }) => {
+  const courses = listed.map(({ name = null, mark, confirmed = false }) => {
     const read = markMargin(mark, context.passingPercent);
     if (!read) {
       missing.push({
         field: "mark", course: name, reason: notGiven(mark) ? "not_given" : "not_usable",
       });
     }
-    return { name, mark, read };
+    return { name, mark, read, confirmed: confirmed === true };
   });
+  const doubtful = marksToCheck(courses, settings.checkBelow);
 
   const prior = student.prior ?? {};
   const gpa = readNumber(prior.gpa, "prior.gpa", 0, 5, missing);
@@ -204,8 +208,9 @@ export function studentFacts(student, context, settings) {
 
   return {
     missing,
-    checkMarks: marksToCheck(courses, settings.checkBelow),
-    margins: courses.filter(({ read }) => read).map(({ read }) => read.margin),
+    checkMarks: doubtful.map(({ name, mark }) => ({ name, mark })),
+    marks: courses.filter(({ read }) => read).map((course) => ({ margin: course.read.margin, check: doubtful.includes(course) })),
+    gpaMargin: gpa === null ? null : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
     // Share of the term still to come. Half is assumed when nobody said.
     remaining: elapsed === null ? 0.5 : Math.max(0, 1 - elapsed / termDays),
     facts: {

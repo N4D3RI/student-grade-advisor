@@ -35,6 +35,9 @@ export const VERDICTS = {
   missed_student: "This student needs help",
 };
 
+// What the counselor found out about a grade far below the student's others.
+export const CHECKS = { right: "It is right", mistake: "It is a mistake", undone: "Not checked" };
+
 // How many students a counselor sees in a week, until they say otherwise.
 export const PER_WEEK = 10;
 export const validPerWeek = (n) => Number.isInteger(n) && n >= 1 && n <= 200;
@@ -56,6 +59,32 @@ function helpAlreadyActive(records, studentId, term) {
   const help = records.filter((r) => r.type === "help" && r.studentId === studentId && r.term === term);
   if (help.some((h) => h.kind !== "none" && ["started", "completed"].includes(h.status))) return true;
   return help.some((h) => h.kind === "none") ? false : null;
+}
+
+const classKey = (studentId, course) => JSON.stringify([studentId, course]);
+
+// The newest answer for each class that has one. Look one up with checkOf.
+export function checksIn(records, term) {
+  return new Map(records.filter((r) => r.type === "check" && r.term === term).map((r) => [classKey(r.studentId, r.course), r]));
+}
+
+// "Right" holds for that class for the rest of the term. "Mistake" holds only for that exact
+// grade, so a new one is read as usual.
+export function checkOf(checks, studentId, { name, mark }) {
+  const check = checks.get(classKey(studentId, name));
+  return check?.verdict === "right" || (check?.verdict === "mistake" && check.mark === mark) ? check.verdict : null;
+}
+
+// The roster as scoring should see it. The one read from the files is left as it was.
+export function applyChecks(roster, records) {
+  const checks = checksIn(records, roster.settings.term);
+  const apply = (studentId) => (course) =>
+    ({ right: { ...course, confirmed: true }, mistake: { ...course, mark: null } })[checkOf(checks, studentId, course)] ?? course;
+  return { ...roster, students: roster.students.map((s) => ({ ...s, courses: s.courses.map(apply(s.studentId)) })) };
+}
+
+export function addCheck(records, { studentId, term, course, mark, verdict }) {
+  records.push({ ...stamp("check"), term, studentId, course, mark, verdict });
 }
 
 // One prediction for every student, including those with no signs and those with too little
@@ -170,5 +199,6 @@ function validRecord(r) {
   if (r.type === "help") return text(r.startedOn, r.note) && Object.hasOwn(HELP_KINDS, r.kind) && (r.status === null || Object.hasOwn(HELP_STATUS, r.status));
   if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken);
   if (r.type === "review") return Object.hasOwn(VERDICTS, r.verdict);
+  if (r.type === "check") return validCourse({ name: r.course, mark: r.mark }) && Object.hasOwn(CHECKS, r.verdict);
   return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && numberOrNull(r.inputs.schoolDaysElapsed);
 }

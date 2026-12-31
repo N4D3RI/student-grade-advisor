@@ -25,13 +25,15 @@ export function validateRuleset(ruleset) {
   for (const key of ["lowMargin", "closeMargin", "minMarkedShare", "termDays", "listShare", "checkBelow"]) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
-  for (const key of ["floor", "spread", "absence", "absenceFrom", "failedClass", "failedClassMax"]) {
-    if (!Number.isFinite(ruleset.settings.urgency?.[key])) fail(`settings.urgency.${key} must be a number`);
+  const { urgency: u } = ruleset.settings;
+  for (const key of ["settle", "gpa", "failedClass", "failedClassMax", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
+    if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
+  for (const key of ["settle", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
+  for (const key of ["sure", "doubt"]) if (u[key] <= 0 || u[key] >= 1) fail(`settings.urgency.${key} must be between 0 and 1`);
   const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
   if (!(share >= 0 && share <= 1)) fail("settings.oneClass.share must be from 0 to 1");
   if (!Number.isFinite(maxNeeded)) fail("settings.oneClass.maxNeeded must be a number");
-  if (ruleset.settings.urgency.floor <= 0) fail("settings.urgency.floor must be above 0");
   if (!Array.isArray(ruleset.rules) || ruleset.rules.length === 0) fail("rules are required");
 
   const ids = new Set();
@@ -75,32 +77,39 @@ function applyRule(rule, facts, grade, day) {
   return answers.includes(null) ? null : true;
 }
 
-/** Chance that a normally distributed value falls below z (Abramowitz-Stegun 26.2.17). */
-function normalBelow(z) {
-  const t = 1 / (1 + 0.2316419 * Math.abs(z));
-  const tail = 0.3989422804 * Math.exp((-z * z) / 2) * t
-    * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-  return z > 0 ? 1 - tail : tail;
-}
-
 /**
- * How urgent a check-in is: roughly, how many classes look likely to be failed.
+ * How urgent a check-in is, from the chance of failing at least one class.
  *
- * Each mark is compared with how far marks still tend to move in the time left.
- * Three points above passing is precarious in week 3 and fairly safe in the
- * last week. Absences and classes failed last semester lower the room a
- * student has, gradually, and matter less as the term runs out.
+ * Each mark is first moved to where it is likely to end. Early in a term a mark
+ * rests on little work, so it is pulled toward the student's usual level: the
+ * average of their other marks, last year's GPA when known, and the classes
+ * they failed last semester. Absences take a little off, gradually. All of
+ * this fades as the term runs out. What is left is compared with how far marks
+ * still tend to move, which gives a chance of failing that class.
+ *
+ * The classes are then combined: the result is -ln(chance of passing them all).
+ * A worse record never makes a student less urgent, with one exception: a mark
+ * low enough to be a mistake counts for less until someone has checked it.
  *
  * It is for putting students in order. It is not a tested probability.
  */
-function urgency({ margins, remaining, facts }, u) {
-  const left = Math.sqrt(remaining);
-  const rate = Math.max(facts.absence_rate.min, 0);
+function urgency({ marks, remaining, facts, gpaMargin }, u) {
+  const gone = 1 - remaining;
+  // Never empty: a mark is only doubted when most of the others pass.
+  const trusted = marks.filter(({ check }) => !check);
+  const average = trusted.reduce((sum, { margin }) => sum + margin, 0) / trusted.length;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
-  const strain = left * (u.absence * Math.max(0, rate - u.absenceFrom) + u.failedClass * failed);
-  const total = margins.reduce(
-    (sum, margin) => sum + normalBelow((strain - margin) / (u.floor + u.spread * left)), 0,
-  );
+  const usual = average + (gpaMargin === null ? 0 : u.gpa * (gpaMargin - average)) - u.failedClass * failed;
+  const pull = remaining / (1 + gone / u.settle);
+  const rate = Math.max(facts.absence_rate.min, 0);
+  const strain = Math.sqrt(remaining) * u.absence * Math.max(0, rate - u.absenceFrom);
+  const move = u.floor + u.spread * remaining;
+  const total = marks.reduce((sum, { margin, check }) => {
+    const expected = margin + pull * (usual - margin) - strain;
+    // 1.7 makes this curve match a normal one with `move` as its deviation.
+    const chance = (check ? u.doubt : u.sure) / (1 + Math.exp((1.7 * expected) / move));
+    return sum - Math.log(1 - chance);
+  }, 0);
   return Number(total.toFixed(4));
 }
 
@@ -152,7 +161,7 @@ function scoreOne(student, context, ruleset) {
       order: null,
       flagged: false,
       keptPlace: false,
-      score: read.margins.length === 0 ? null : urgency(read, ruleset.settings.urgency),
+      score: read.marks.length === 0 ? null : urgency(read, ruleset.settings.urgency),
       // Not a probability until a version has been tested on real outcomes.
       risk: null,
       attendance: { level: levelOf(absences), order: null, flagged: false },
