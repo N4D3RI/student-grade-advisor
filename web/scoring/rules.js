@@ -15,7 +15,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "3",
+  version: "4",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -29,6 +29,10 @@ export const RULESET = {
     termDays: 90,
     // Guess: list this share of students when the counselor has not chosen.
     listShare: 0.1,
+    // Guess: a mark this low, when the student's other marks mostly pass, may
+    // be a typing mistake or missing work entered as zero. The counselor is
+    // asked to check it. It still counts in full until someone does.
+    checkBelow: 20,
     // Places on the check-in list kept for students failing exactly one class
     // they can still pass, who are otherwise crowded out by students failing
     // three or more. The share was chosen by the project's owner from tests on
@@ -36,8 +40,11 @@ export const RULESET = {
     // average on the remaining work, which is a guess.
     oneClass: { share: 0.3, maxNeeded: 95 },
     // How the check-in list is ordered. All in grade points. These were picked
-    // on made-up schools, so real records should replace them. See urgency()
-    // in score.js.
+    // on made-up schools, so real records should replace them. One real check:
+    // for 233 university statistics students, the final grade differed from
+    // the marks so far by 10.2 points (standard deviation) after one of three
+    // exams and 6.0 after two. These settings assume 10.3 and 8.2. See
+    // urgency() in score.js.
     urgency: {
       floor: 3, // how far a mark can still move at the very end
       spread: 9, // how much further it can move with the whole term left

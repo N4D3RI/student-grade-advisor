@@ -1,7 +1,7 @@
 // The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
-import { absenceText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
+import { absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
@@ -345,6 +345,7 @@ function studentRow({ student, index, result, seenOn }, { changeOnly = false } =
   const last = log.helpFor(state.records, student.studentId)[0];
   const why = result.reasons.map(reasonText);
   if (missingText(result)) why.push(`No usable ${missingText(result)}`);
+  if (checkText(result)) why.push(checkText(result));
   return h(
     "li",
     {},
@@ -566,6 +567,7 @@ function studentPage(index) {
       ? h("ul", {}, result.reasons.map((r) => h("li", {}, reasonText(r))))
       : h("p", {}, result.level === "no_signs" ? "No warning signs in these records." : "There is not enough here to say."),
     missingText(result) && h("p", { className: "soft" }, `No usable ${missingText(result)} in these records.`),
+    checkText(result) && h("p", {}, checkText(result)),
     change && h("h2", {}, `${CHANGES[change.kind]} since ${niceDate(change.since)}`),
     change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
     needed.length > 0 && h("h2", {}, "What it takes to pass"),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
+import { checkText, missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
 import { guessMapping, mappingProblems, readTable } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
@@ -101,6 +101,12 @@ test("scoring: what it takes to pass is shown as an estimate, or as out of reach
   assert.equal(neededToPass(results[0])[0], "Art: about 76% on the remaining work");
   assert.match(neededToPass(results[1])[0], /out of reach/);
   assert.deepEqual([results[2], results[3]].map(neededToPass), [[], []]);
+});
+
+test("scoring: a grade that may be a mistake is named, and others say nothing", () => {
+  const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,0,0,45\n1,Math,85,0,45\n1,Music,90,0,45\n2,Art,50,0,45\n2,Math,85,0,45\n2,Music,90,0,45"));
+  assert.match(checkText(results[0]), /^Check with the teacher first: Art \(0%\) is far below/);
+  assert.equal(checkText(results[1]), "");
 });
 
 test("week: missing school is its own list", () => {

@@ -35,6 +35,10 @@ export function neededToPass(result) {
     );
 }
 
+// A mark that may be a mistake. It still counts, so the student is not missed if it is real.
+export const checkText = ({ checkMarks }) =>
+  checkMarks.length ? `Check with the teacher first: ${list(checkMarks)} ${checkMarks.length > 1 ? "are" : "is"} far below the other grades. This may be a mistake or work not entered yet.` : "";
+
 // For example "attendance or a grade in Art".
 export function missingText(result) {
   const { missing } = result;

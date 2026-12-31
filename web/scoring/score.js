@@ -22,7 +22,7 @@ export function validateRuleset(ruleset) {
     if (typeof ruleset?.[key] !== "string" || ruleset[key] === "") fail(`${key} is required`);
   }
   if (!["trial", "active"].includes(ruleset.status)) fail("status must be trial or active");
-  for (const key of ["lowMargin", "closeMargin", "minMarkedShare", "termDays", "listShare"]) {
+  for (const key of ["lowMargin", "closeMargin", "minMarkedShare", "termDays", "listShare", "checkBelow"]) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   for (const key of ["floor", "spread", "absence", "absenceFrom", "failedClass", "failedClassMax"]) {
@@ -158,6 +158,7 @@ function scoreOne(student, context, ruleset) {
       attendance: { level: levelOf(absences), order: null, flagged: false },
       reasons,
       missing: read.missing,
+      checkMarks: read.checkMarks,
     },
   };
 }
