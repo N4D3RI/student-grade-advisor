@@ -3,11 +3,12 @@
 
 import { BEYOND, absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, verdict } from "./backtest.js";
-import { CHANGES, allChanges } from "./changes.js";
+import { CHANGES, allChanges, isFailing } from "./changes.js";
 import { FIELDS, hasSemesters, mappingProblems, needsSchoolDays, readTable, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
-import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, withSemester } from "./learning.js";
+import { addFinals, finalsOf, helpedIn, lookBack, termsIn } from "./ended.js";
+import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, semestersIn, setOf, withSemester } from "./learning.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
@@ -104,7 +105,7 @@ function show(view, { push = true, scroll = 0, keepPlace = false } = {}) {
 
 addEventListener("popstate", (event) => {
   let view = event.state?.view ?? { page: "start" };
-  if (view.page === "check" && !pending) view = { page: test.done ? "test" : "week" };
+  if (view.page === "check" && !pending) view = { page: test.done?.term ? "results" : test.done ? "test" : "week" };
   if (view.page === "tested" && !test.done) view = { page: "test" };
   if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "week" };
   if (!["start", "check", "test", "tested"].includes(view.page) && !state.roster) view = { page: "start" };
@@ -265,6 +266,19 @@ function addSampleHistory(settings) {
   );
 }
 
+// Learns from the semesters that were tested and from those in the open work. What came of it is
+// used right away when it did better. Made-up and real students are kept apart.
+function learnNow(tested, sample) {
+  const own = !state.roster || state.sample === sample;
+  const semesters = [...(own ? semestersIn(state.records) : []), ...tested].reduce((list, s) => withSemester(list, s), []);
+  const learned = learnFrom(semesters, state.sample === sample ? state.learned : null);
+  if (learned && own) {
+    Object.assign(state, { learned, sample, unsaved: true });
+    if (state.roster) record();
+  }
+  return { learned, own, semesters };
+}
+
 function save() {
   const url = URL.createObjectURL(new Blob([log.toWorkFile(state)], { type: "application/json" }));
   h("a", { href: url, download: `${state.sample ? "made-up-" : ""}check-ins-${today()}.json` }).click();
@@ -416,10 +430,10 @@ function learnedSection(learned, { semesters = [], own = true } = {}) {
 }
 
 function testedPage() {
-  const { result: r, settings, has, issues, sample, learned, own } = test.done;
+  const { result: r, settings, has, issues, sample, learned, own, semesters, helped = 0 } = test.done;
   const of = (n, total) => `${Math.round(n)} (${percent(Math.round(n) / total)})`;
   const longest = r.lists.at(-1)?.length;
-  const text = backtestText(r, settings, has, learned);
+  const text = backtestText(r, settings, has, { learned, helped });
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -432,6 +446,7 @@ function testedPage() {
     button("Back", () => history.back(), "link"),
     h("h1", {}, VERDICT[verdict(r)] ?? "Too few students to compare the two lists"),
     h("p", { className: "soft" }, `${sample ? "Made-up students. " : ""}${plural(r.students, "student")} with both, ${r.failed} of whom failed a class. Records from ${niceDate(settings.recordsDate)}.${r.unmatched ? ` ${plural(r.unmatched, "student")} had no final grade and ${r.unmatched === 1 ? "was" : "were"} left out.` : ""}`),
+    helped > 0 && h("p", { className: "soft" }, `You helped ${helped} of them. Those who then passed count as passed here, so the list may have been right more often than this shows.`),
     r.lists.length > 0 &&
       h(
         "table",
@@ -444,7 +459,7 @@ function testedPage() {
     r.byGrade.length > 1 && h("h2", {}, "By grade level"),
     r.byGrade.length > 1 && h("table", { className: "numbers" }, headings("Grade", "Students", "Failed a class", `Of those, in the first ${longest}`), h("tbody", {}, r.byGrade.map((g) => line(g.level, g.students, g.failed, g.caught)))),
     issueList(issues),
-    ...learnedSection(learned, { semesters: test.semesters, own }),
+    ...learnedSection(learned, { semesters, own }),
     // Totals about a handful of students can say too much about one of them.
     r.students >= 30 && h("h2", {}, "Share the totals"),
     r.students >= 30 && h("p", {}, "This list has never been tested at a US high school. If you pass these totals on to the people who maintain it, they can see whether it works at a school like yours. This is all there is in them:"),
@@ -468,7 +483,8 @@ function choices(title, items, use) {
 }
 
 function checkPage() {
-  const { tables, finals = null, settings } = pending;
+  // `closing` is the term that final grades are opened for. A past semester to test has none.
+  const { tables, finals = null, settings, closing = null } = pending;
 
   // One choice can change others, so each control says how to show the newest state.
   const updates = [];
@@ -657,9 +673,10 @@ function checkPage() {
       for (const t of finals ?? []) if (t.mapping.studentId < 0 || t.mapping.grade < 0) problems.push(`${t.name}: choose the student ID and the final grade.`);
       if (!(settings.passingMark > 0 && settings.passingMark <= 100)) problems.push("Enter a lowest passing grade from 1 to 100.");
       if (problems.length) throw new FileProblem(problems.join(" "));
+      if (closing) return recordFinals(finalGrades());
       if (daysKnown()) settings.schoolDays = null;
       const roster = buildRoster(tables, settings);
-      if (finals) return showTest(roster);
+      if (finals) return showTest(roster, finalGrades());
       // Made-up and real students never share one work file.
       const mixing = pending.sample !== state.sample;
       if (state.roster && mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
@@ -676,21 +693,30 @@ function checkPage() {
     }
   };
 
-  const showTest = (roster) => {
-    const ended = buildRoster(finals.map((t) => ({ ...t, mapping: { ...Object.fromEntries(FIELDS.map((f) => [f.key, -1])), studentId: t.mapping.studentId, course: t.mapping.course, grade: t.mapping.grade, period: t.mapping.period } })), settings);
+  const finalGrades = () => buildRoster(finals.map((t) => ({ ...t, mapping: { ...Object.fromEntries(FIELDS.map((f) => [f.key, -1])), studentId: t.mapping.studentId, course: t.mapping.course, grade: t.mapping.grade, period: t.mapping.period } })), settings);
+
+  const showTest = (roster, ended) => {
     const result = backtest(roster, scoreRoster(roster, null), ended);
     if (!result.students) throw new FileProblem("No student is in both sets of files. Check that the student IDs match.");
     const { sample } = pending;
-    const semesters = withSemester(test.sample === sample ? test.semesters : [], pastSemester(roster, ended));
-    // Made-up students never change real work, or the other way around.
-    const own = !state.roster || state.sample === sample;
-    const learned = learnFrom(semesters, own && state.sample === sample ? state.learned : null);
-    if (learned && own) {
-      Object.assign(state, { learned, sample, unsaved: true });
-      if (state.roster) record();
-    }
-    test = { ...test, semesters, sample, done: { result, settings: roster.settings, has: roster.has, issues: [...roster.issues, ...ended.issues], sample, learned, own } };
+    const tested = withSemester(test.sample === sample ? test.semesters : [], pastSemester([setOf(roster)], ended));
+    test = { ...test, semesters: tested, sample, done: { result, settings: roster.settings, has: roster.has, issues: [...roster.issues, ...ended.issues], sample, ...learnNow(tested, sample) } };
     pending = null;
+    show({ page: "tested" });
+  };
+
+  const recordFinals = (ended) => {
+    const count = addFinals(state.records, ended, settings);
+    if (!count) throw new FileProblem(`No student in this file is in your records for ${closing}. Check that the student IDs match.`);
+    const { sample } = state;
+    state.unsaved = true;
+    record();
+    pending = null;
+    if (!finalsOf(state.records, closing)) {
+      show({ page: "results" });
+      return say(`Recorded for ${plural(count, "student")}. Most students need final grades before the list can be checked.`);
+    }
+    test = { ...test, done: { ...lookBack(state.records, closing), issues: ended.issues, sample, term: closing, ...learnNow(test.sample === sample ? test.semesters : [], sample) } };
     show({ page: "tested" });
   };
 
@@ -698,8 +724,8 @@ function checkPage() {
     h("h1", {}, "Check that this is right"),
     h("p", {}, "These columns were matched for you. Change any that are wrong."),
     ...columns.flat(),
-    h("h2", {}, "About these records"),
-    h(
+    !closing && h("h2", {}, "About these records"),
+    !closing && h(
       "div",
       { className: "fields" },
       field(finals ? "The first files are from" : "Records are from", input("recordsDate", { type: "date" })),
@@ -710,12 +736,12 @@ function checkPage() {
       days,
       startField,
     ),
-    daysHint,
-    h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
-    startHint,
-    h("div", { className: "row" }, button(finals ? "Show how it did" : "Show this week", confirm, "main"), button("Cancel", () => {
+    !closing && daysHint,
+    !closing && h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
+    !closing && startHint,
+    h("div", { className: "row" }, button(closing ? "Record final grades" : finals ? "Show how it did" : "Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
-      show({ page: finals ? "test" : state.roster ? "week" : "start" });
+      show({ page: closing ? "results" : finals ? "test" : state.roster ? "week" : "start" });
     })),
   ];
 }
@@ -898,13 +924,53 @@ function weekPage() {
   ];
 }
 
+// Final grades for the terms in the work file: this one, and an earlier one that has none yet.
+function endedSection() {
+  const { records } = state;
+  const { term: now } = state.roster.settings;
+  const openFinals = (term, finals) => {
+    const last = records.findLast((r) => r.type === "prediction" && r.term === term);
+    pending = { sample: state.sample, tables: [], finals, closing: term, settings: { term, termStarts: "", termEnds: last.outcomeDue ?? "", recordsDate: last.recordsDate, passingMark: last.inputs.passingPercent, schoolDays: null } };
+    matchPeriods();
+    show({ page: "check" });
+  };
+  const picker = (term, text) => filePicker(text, "", async (files) => {
+    try {
+      if (files.length) openFinals(term, (await readFiles(files)).flatMap(readTables));
+    } catch (error) {
+      problem(error);
+    }
+  });
+  const count = (list, failed) => list.filter((s) => s.courses.some((c) => isFailing(c.mark, state.roster.settings.passingMark)) === failed).length;
+  return termsIn(records).filter((term) => term === now || !finalsOf(records, term)).slice(-2).reverse().flatMap((term) => {
+    const finals = finalsOf(records, term)?.students;
+    if (!finals) {
+      return [
+        h("h2", {}, term === now ? `When ${term} is over` : `How did ${term} end?`),
+        h("p", {}, "Open the final grades here. That records how each student did, shows how right the list was, and lets it learn from that semester."),
+        h("div", { className: "row" }, picker(term, "Open final grades"), state.sample && button("Use made-up final grades", () => openFinals(term, sampleFinals(60).map((f) => readTable(f.name, f.text))))),
+      ];
+    }
+    const helped = helpedIn(records, term);
+    const theirs = finals.filter((s) => helped.has(s.studentId));
+    return [
+      h("h2", {}, `How ${term} ended`),
+      h("table", { className: "numbers" }, headings("", "All students", "Those you helped"), h("tbody", {}, [["Passed every class", false], ["Failed a class", true]].map(([name, failed]) => line(name, count(finals, failed), count(theirs, failed))))),
+      h("div", { className: "row" }, button("How right the list was", () => {
+        test = { ...test, done: { ...lookBack(records, term), issues: [], sample: state.sample, term, learned: state.learned, own: true, semesters: semestersIn(records) } };
+        show({ page: "tested" });
+      }), picker(term, "Open corrected final grades")),
+    ];
+  });
+}
+
 function resultsPage() {
   const { term } = state.roster.settings;
   const results = semesterResults(state.records, term);
   const { fGrades: f, missed: m, students, helped, waiting } = results;
   const known = new Map(entries().map((e) => [e.student.studentId, e]));
   if (!helped) {
-    return [h("h1", {}, `Results for ${term}`), h("p", {}, "Nothing to show yet. Record the help you give on a student's page, then open newer records. This page compares F grades and absences before and after."), ...learnedSection(state.learned)];
+    return [h("h1", {}, `Results for ${term}`), h("p", {}, "Nothing to show yet. Record the help you give on a student's page, then open newer records. This page compares F grades and absences before and after."), ...endedSection(), ...learnedSection(state.learned, { semesters: semestersIn(state.records) })];
   }
   const copy = async () => {
     try {
@@ -915,6 +981,8 @@ function resultsPage() {
     }
   };
   const days = (x) => (x ? percent(x.missed / x.days) : "Not known");
+  // With final grades there is a table of how it ended for everyone, further down.
+  const byHand = finalsOf(state.records, term) ? [] : results.outcomes;
   const byName = students.map((s) => ({ ...s, name: known.get(s.studentId)?.student.name ?? `Student ${s.studentId}` })).sort((a, b) => a.name.localeCompare(b.name));
   return [
     h("h1", {}, `Results for ${term}`),
@@ -925,8 +993,8 @@ function resultsPage() {
     h("div", { className: "row" }, button("Copy totals for a report", copy, "main")),
     h("h2", {}, "Help given"),
     h("table", { className: "numbers" }, h("tbody", {}, results.kinds.map(([k, n]) => line(log.HELP_KINDS[k], n)))),
-    results.outcomes.length > 0 && h("h2", {}, "How the term ended, where recorded"),
-    results.outcomes.length > 0 && h("table", { className: "numbers" }, h("tbody", {}, results.outcomes.map(([k, n]) => line(log.RESULTS[k], n)))),
+    byHand.length > 0 && h("h2", {}, "How the term ended, where recorded"),
+    byHand.length > 0 && h("table", { className: "numbers" }, h("tbody", {}, byHand.map(([k, n]) => line(log.RESULTS[k], n)))),
     students.length > 0 && h("h2", {}, "Each student"),
     students.length > 0 &&
       h(
@@ -935,7 +1003,8 @@ function resultsPage() {
         headings("Student", "F grades", "Days missed"),
         h("tbody", {}, byName.map((s) => line(s.name, s.courses ? `${s.failedBefore} then ${s.failedAfter}` : "Not known", s.absences ? `${days(s.absences.before)} then ${days(s.absences.after)}` : "Not known"))),
       ),
-    ...learnedSection(state.learned),
+    ...endedSection(),
+    ...learnedSection(state.learned, { semesters: semestersIn(state.records) }),
   ];
 }
 
@@ -1068,7 +1137,7 @@ function studentPage(index) {
     student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this semester: ${student.prior.gpa}`),
     lastGrades.length > 0 && h("p", { className: "after" }, `Grades last semester: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
     h("h2", {}, "How the term ended"),
-    h("p", { className: "soft" }, "Fill this in once final grades are out. A later version will use it to learn when it was right."),
+    h("p", { className: "soft" }, "This is filled in for every student when you open final grades under Semester results. You can also enter it here."),
     h("form", { onsubmit: addOutcome }, h("div", { className: "fields" }, field("Result", ended), counts), h("button", { type: "submit" }, "Record result")),
   ];
 }

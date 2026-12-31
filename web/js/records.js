@@ -122,7 +122,7 @@ export function forThisTerm(roster, records) {
     return {
       ...prior,
       failedClasses: prior.failedClasses ?? outcome?.coursesFailed ?? null,
-      courses: prior.courses?.length ? prior.courses : marksIn(last.inputs).filter((c) => c.mark !== null),
+      courses: prior.courses?.length ? prior.courses : (outcome?.courses ?? marksIn(last.inputs).filter((c) => c.mark !== null)),
     };
   };
   return { ...roster, students: roster.students.map((s) => ({ ...s, courses: s.courses.map(checked(s.studentId)), prior: history(s) })) };
@@ -192,11 +192,12 @@ export function addReview(records, { studentId, term, verdict }) {
   records.push({ ...stamp("review"), term, studentId, predictionId, verdict, note: "" });
 }
 
-// A changed answer is added, not overwritten. The newest one counts.
-export function addOutcome(records, { studentId, term, termEnds, result, coursesFailed, coursesTaken }) {
+// A changed answer is added, not overwritten. The newest one counts. `courses` has the final grades
+// when they came from a file.
+export function addOutcome(records, { studentId, term, termEnds, result, coursesFailed, coursesTaken, courses, source = "counselor" }) {
   const prediction = predictionFor(records, studentId, term);
   const supersedes = outcomeFor(records, studentId, term)?.id ?? null;
-  records.push({ ...stamp("outcome"), supersedes, term, periodEnd: termEnds || null, studentId, target: prediction?.target ?? null, result, coursesFailed, coursesTaken, source: "counselor" });
+  records.push({ ...stamp("outcome"), supersedes, term, periodEnd: termEnds || null, studentId, target: prediction?.target ?? null, result, coursesFailed, coursesTaken, ...(courses && { courses }), source });
 }
 
 export function toWorkFile({ roster, records, sample, perWeek, learned = null }) {
@@ -279,7 +280,7 @@ function validRoster(r) {
 function validRecord(r) {
   if (!text(r?.id, r?.studentId, r?.term)) return false;
   if (r.type === "help") return text(r.startedOn, r.note) && Object.hasOwn(HELP_KINDS, r.kind) && (r.status === null || Object.hasOwn(HELP_STATUS, r.status));
-  if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken);
+  if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken) && (r.courses === undefined || (Array.isArray(r.courses) && r.courses.every(validCourse)));
   if (r.type === "review") return Object.hasOwn(VERDICTS, r.verdict);
   if (r.type === "check") return validCourse({ name: r.course, mark: r.mark }) && Object.hasOwn(CHECKS, r.verdict);
   return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && numberOrNull(r.inputs.schoolDaysElapsed, r.inputs.periodDays ?? null);

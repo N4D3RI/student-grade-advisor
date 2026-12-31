@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { backtest, backtestText } from "../js/backtest.js";
 import { hasSemesters, readTable } from "../js/columns.js";
-import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, withSemester } from "../js/learning.js";
+import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, setOf, withSemester } from "../js/learning.js";
 import { contextOf } from "../js/periods.js";
 import * as log from "../js/records.js";
 import { buildRoster, forScoring } from "../js/roster.js";
@@ -16,7 +16,7 @@ const settings = (recordsDate) => ({ term: "Past", termStarts: "", termEnds: "",
 const read = (files, date) => buildRoster(files.map((f) => readTable(f.name, f.text)), settings(date));
 // A made-up semester at a school where grades go up by 3 points toward the end.
 const early = (date, seed) => read(sampleFiles({ earlier: true, count: 400, seed }), date);
-const semester = (date, seed) => pastSemester(early(date, seed), read(sampleFinals(400, seed), date));
+const semester = (date, seed) => pastSemester([setOf(early(date, seed))], read(sampleFinals(400, seed), date));
 const [spring, fall] = [semester("2026-04-14", 777), semester("2026-11-10")];
 
 test("learning: semesters are told apart by date, and a second test of one replaces the first", () => {
@@ -71,7 +71,7 @@ test("learning: keeps no names, IDs or grades of past students", () => {
   assert.deepEqual([...new Set(spring.cases.flatMap((c) => c.classes.flatMap(Object.keys)))], ["weight", "most", "x"]);
   const roster = early("2026-11-10");
   const score = scoreAll(roster.students.map(forScoring), contextOf(roster.settings), RULESET);
-  const text = backtestText(backtest(roster, score, read(sampleFinals(400), "2026-11-10")), roster.settings, roster.has, learnFrom([spring, fall]));
+  const text = backtestText(backtest(roster, score, read(sampleFinals(400), "2026-11-10")), roster.settings, roster.has, { learned: learnFrom([spring, fall]) });
   assert.match(text, /Learned from 1 earlier semester: higher 0\.\d+, sharper 1\.\d+, together 0\.\d+\. Tried out on 399 students of a later one, of whom \d+ failed a class: expected \d+ to fail without it and \d+ with it/);
 });
 

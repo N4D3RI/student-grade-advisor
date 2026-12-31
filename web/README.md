@@ -56,6 +56,7 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 | `js/changes.js` | Compare with earlier records: newly failing, slipping, recovering |
 | `js/results.js` | F grades and absences before and after help |
 | `js/backtest.js` | How the list would have done on a semester that is over |
+| `js/ended.js` | Record final grades at the end of a semester, and look back at how things stood halfway |
 | `js/learning.js` | Learn from semesters that are over how many students to expect to fail |
 | `js/advice.js` | Put reasons into words and suggest a next step |
 | `js/records.js` | Keep predictions, feedback, help and results |
@@ -78,9 +79,15 @@ No student from these files is saved or sent. "Copy totals" gives counts with no
 
 ## Learning from the school's own semesters
 
-Schools differ in how grades end up. At some they rise in the last weeks, so fewer students fail than the grades partway through suggest. After a second test on a past semester, the site learns from the older one and tries that out on the newer one. If that does better, it is used from then on without asking. The page says so, shows how many students it expected to fail before and after, how many of those did, and the F1 score, and has an Undo button. If it does not do better, nothing changes. Testing one more semester later tries it out again, and what no longer does better is no longer used.
+Schools differ in how grades end up. At some they rise in the last weeks, so fewer students fail than the grades partway through suggest. Two semesters that are over show how it is at this school. They can come from "Test a past semester", or from the work file:
 
-What is learned are three numbers about the school (see [Learning from past semesters](scoring/README.md#learning-from-past-semesters)). They change how many students the week's page expects to fail, never who comes first. A semester needs at least 10 students who failed a class and 10 who did not. The numbers are saved in the work file. Names, IDs and grades from past semesters are not.
+* **When a semester is over**, the counselor opens its final grades under "Semester results". This records for every student how it ended, and shows how right the list was around the middle of the semester. Final grades also replace the last ones from before when the next semester starts, so classes failed are known for everyone.
+* Students who were helped count like everyone else, so the number to expect is with about as much help as before. The page says how many were helped, and that the list may have been right more often than it seems, because some of them passed thanks to the help.
+* A semester counts once four of five students in the work file have final grades.
+
+The site learns from the older semester and tries that out on the newer one. If that does better, it is used from then on without asking. The page says so, shows how many students it expected to fail before and after, how many of those did, and the F1 score, and has an Undo button. If it does not do better, nothing changes. Testing one more semester later tries it out again, and what no longer does better is no longer used.
+
+What is learned are three numbers about the school (see [Learning from past semesters](scoring/README.md#learning-from-past-semesters)). They change how many students the week's page expects to fail, never who comes first. A semester needs at least 10 students who failed a class and 10 who did not. The numbers are saved in the work file. Nothing about the students in a tested past semester is.
 
 ## The work file
 
@@ -94,6 +101,6 @@ JSON with `format`, `formatVersion`, `perWeek`, `learned`, `roster`, `rules` and
 | `review` | What the counselor thought: `agree`, `already_known`, `not_a_concern` or `missed_student` |
 | `check` | What the counselor found out about a very low grade: `right`, `mistake`, or `undone` to take the answer back |
 | `help` | What was done, when, and its status. `none` means no help was given, which is different from nothing being recorded |
-| `outcome` | How the term ended, with classes failed and taken when known |
+| `outcome` | How the term ended, with classes failed and taken when known, and each class's final grade when it came from a file |
 
-Nothing learns from these records yet, only from tests on past semesters. Notes are free text and can name people, so learning should not read them.
+Learning uses the predictions from nearest the middle of a term and its outcomes. Notes are free text and can name people, so it does not read them.
