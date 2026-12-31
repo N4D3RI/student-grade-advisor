@@ -59,18 +59,21 @@ function compareOrder(rows) {
   return { list: mean(ours.failed), simple: mean(simple.failed), margin: 2 * Math.sqrt(spread("failed") + spread("passed")) };
 }
 
+// The final grades of each student who has any.
+export const finalMarks = (finals) => new Map(finals.students.map((s) => [s.studentId, s.courses.map((c) => c.mark).filter((mark) => mark !== null)]).filter(([, marks]) => marks.length));
+
 // `scored` is what scoring made of the roster from partway through, and `finals` is a roster of final grades.
 export function backtest({ students, settings }, scored, finals) {
   const { passingMark } = settings;
-  const ended = new Map(finals.students.map((s) => [s.studentId, s.courses.filter((c) => c.mark !== null)]));
+  const ended = finalMarks(finals);
   const rows = students.flatMap(({ studentId, gradeLevel, courses }, i) => {
     const final = ended.get(studentId);
-    if (!final?.length) return [];
+    if (!final) return [];
     const { score, reach, beyond, order, reasons } = scored.results[i];
     return [{
       gradeLevel,
-      failed: final.some((c) => isFailing(c.mark, passingMark)),
-      narrow: failedNarrowly(final.map((c) => c.mark), passingMark),
+      failed: final.some((mark) => isFailing(mark, passingMark)),
+      narrow: failedNarrowly(final, passingMark),
       urgency: score ?? -Infinity,
       reach: reach ?? -Infinity,
       beyond,
@@ -129,7 +132,8 @@ export function verdict({ order }) {
 
 const whole = (share) => `${Math.round(share * 100)}%`;
 
-export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark }, has) {
+// `learned` is what came of learning from an earlier semester, if there was one.
+export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark }, has, learned = null) {
   const r = result;
   const points = (x) => Math.round(x * 1000) / 10;
   const lines = [
@@ -146,5 +150,9 @@ export function backtestText(result, { recordsDate, schoolDays, termDays, passin
   if (r.beyond) lines.push(`Marked as likely to need more than a check-in: ${r.beyond.students}, of whom ${r.beyond.failed} failed a class.`);
   for (const g of r.byGrade) lines.push(`Grade ${g.level}: ${g.students} students, ${g.failed} failed, ${g.caught} of them in the first ${r.lists.at(-1)?.length ?? 0}.`);
   if (r.chances.length) lines.push(`Failed, by the scoring's own estimate: ${r.chances.map((c) => `${whole(c.from)} to ${whole(c.to)}: ${c.failed} of ${c.students}`).join(", ")}.`);
+  if (learned) {
+    const { from, higher, sharper, together, tested: t } = learned;
+    lines.push(`Learned from ${from.length} earlier semester${from.length === 1 ? "" : "s"}: higher ${higher}, sharper ${sharper}, together ${together}. Tried out on ${t.students} students of a later one, of whom ${t.failed} failed a class: expected ${t.before.named} to fail without it and ${t.after.named} with it, ${Math.round(t.before.right)} and ${Math.round(t.after.right)} of them right. Gain ${t.gain.toFixed(3)}, standard error ${t.error.toFixed(3)}.`);
+  }
   return [...lines, `Totals only. Groups under ${SMALLEST_GROUP} students are left out.`].join("\n");
 }

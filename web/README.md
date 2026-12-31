@@ -56,6 +56,7 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 | `js/changes.js` | Compare with earlier records: newly failing, slipping, recovering |
 | `js/results.js` | F grades and absences before and after help |
 | `js/backtest.js` | How the list would have done on a semester that is over |
+| `js/learning.js` | Learn from semesters that are over how many students to expect to fail |
 | `js/advice.js` | Put reasons into words and suggest a next step |
 | `js/records.js` | Keep predictions, feedback, help and results |
 | `js/app.js` | The pages |
@@ -73,11 +74,17 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 
 "Test a past semester" on the first page takes grades from partway through a semester (with attendance and GPA if there are any) and the final grades. One export with every quarter and semester grade of a past year does for both: it tests the last semester, or the one the date falls in. It sorts students by how likely they were to fail from the first set only, then counts how many of those at the top went on to fail a class. Beside it is the list a counselor could make without this tool: students failing the most classes first, then the lowest grade. The page says one list did better only when the difference is larger than chance would explain.
 
-Nothing is saved or sent. "Copy totals" gives counts with no names or IDs, leaves out groups under 10 students, and is not offered for fewer than 30. They also say how many students at the top of each list missed passing by 5 points or less, and how many of those marked as needing more than a check-in did fail. Those totals are what this project lacks most, because the scoring has not been tested on a US school. `js/backtest.js` does the counting.
+No student from these files is saved or sent. "Copy totals" gives counts with no names or IDs, leaves out groups under 10 students, and is not offered for fewer than 30. They also say how many students at the top of each list missed passing by 5 points or less, and how many of those marked as needing more than a check-in did fail. Those totals are what this project lacks most, because the scoring has not been tested on a US school. `js/backtest.js` does the counting.
+
+## Learning from the school's own semesters
+
+Schools differ in how grades end up. At some they rise in the last weeks, so fewer students fail than the grades partway through suggest. After a second test on a past semester, the site learns from the older one and tries that out on the newer one. If that does better, it is used from then on without asking. The page says so, shows how many students it expected to fail before and after, how many of those did, and the F1 score, and has an Undo button. If it does not do better, nothing changes. Testing one more semester later tries it out again, and what no longer does better is no longer used.
+
+What is learned are three numbers about the school (see [Learning from past semesters](scoring/README.md#learning-from-past-semesters)). They change how many students the week's page expects to fail, never who comes first. A semester needs at least 10 students who failed a class and 10 who did not. The numbers are saved in the work file. Names, IDs and grades from past semesters are not.
 
 ## The work file
 
-JSON with `format`, `formatVersion`, `perWeek`, `roster`, `rules` and `records`. `rules` holds each set of scoring rules once, and a prediction gives its position there. Version 1 files, which repeated the rules in every prediction, still open. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first put on the weekly list or opened.
+JSON with `format`, `formatVersion`, `perWeek`, `learned`, `roster`, `rules` and `records`. `learned` holds what was learned from past semesters and how it did on the newest one, or `null`. `rules` holds each set of scoring rules once, and a prediction gives its position there. Version 1 files, which repeated the rules in every prediction, still open. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first put on the weekly list or opened.
 
 `roster.settings.restarts` lists the days grades started over this term, and `restartsKnown` says whether the counselor confirmed them. In a prediction, `periodDays` counts the school days since the last one, `periodOver` says the grades were the final ones of a grading period, and a class's `earlier` holds its grades from before.
 
@@ -89,4 +96,4 @@ JSON with `format`, `formatVersion`, `perWeek`, `roster`, `rules` and `records`.
 | `help` | What was done, when, and its status. `none` means no help was given, which is different from nothing being recorded |
 | `outcome` | How the term ended, with classes failed and taken when known |
 
-Nothing learns from these records yet. Notes are free text and can name people, so learning should not read them.
+Nothing learns from these records yet, only from tests on past semesters. Notes are free text and can name people, so learning should not read them.

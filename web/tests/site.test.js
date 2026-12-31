@@ -437,7 +437,7 @@ test("records: a work file survives saving and opening, and damaged ones are ref
   log.addReview(records, { ...who, verdict: "agree" });
   for (const result of ["failed_any", "passed_all"]) log.addOutcome(records, { ...who, termEnds: "", result, coursesFailed: null, coursesTaken: null });
   const saved = log.toWorkFile({ roster, records, sample: false, perWeek: 7 });
-  assert.deepEqual(log.fromWorkFile(saved), { roster, records, sample: false, perWeek: 7 });
+  assert.deepEqual(log.fromWorkFile(saved), { roster, records, sample: false, perWeek: 7, learned: null });
   assert.equal(log.fromWorkFile(saved.replace('"perWeek":7', '"perWeek":-1')).perWeek, log.PER_WEEK);
   assert.equal(log.outcomeFor(records, "1", "Fall").result, "passed_all");
   assert.equal(records.at(-1).supersedes, records.at(-2).id);

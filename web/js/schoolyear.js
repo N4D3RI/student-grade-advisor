@@ -33,7 +33,8 @@ export function periodOf(text) {
 // `now` is the key of the newest grades, when the counselor chose them.
 // Returns the keys of the newest grades, those from earlier in the same semester, last semester's and
 // the final ones. `part` is where the newest fall among the `parts` of the semester, or 0 for all of it.
-// `ended` says that the file has grades from after them, so their grading period is over.
+// `ended` says that the file has grades from after them, so their grading period is over, and
+// `terms` how many semesters it has grades for.
 export function planPeriods(found, { date = "", over = false, now: chosen } = {}) {
   const most = (...kinds) => Math.max(0, ...found.filter((p) => kinds.includes(p.kind)).map((p) => p.n));
   // T1 to T3 are trimesters. With a T4 or a semester beside them they are quarters.
@@ -75,7 +76,14 @@ export function planPeriods(found, { date = "", over = false, now: chosen } = {}
     part: now?.part ?? 0,
     parts: parts / terms,
     ended: now?.part > 0 && placed.some(later),
+    terms: new Set(placed.filter((p) => p.filled).map((p) => p.term)).size,
   };
+}
+
+// The semester a date falls in, such as "Fall 2026". Most of January still counts as the fall.
+export function semesterOf(date) {
+  const [year, day] = [Number(date.slice(0, 4)), date.slice(5)];
+  return day >= "08-01" ? `Fall ${year}` : day > "01-25" ? `Spring ${year}` : `Fall ${year - 1}`;
 }
 
 const dayBefore = (date) => new Date(Date.parse(`${date}T12:00Z`) - 864e5).toISOString().slice(0, 10);
