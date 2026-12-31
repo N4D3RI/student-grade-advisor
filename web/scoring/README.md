@@ -37,7 +37,7 @@ just one class. The **attendance list** holds students missing
 school, by share of days missed. A student can be on both.
 
 **result**: `{ studentId, level, order, flagged, keptPlace, score, risk,
-attendance, reasons, missing }`
+attendance, reasons, missing, checkMarks }`
 
 | field | meaning |
 | --- | --- |
@@ -50,6 +50,7 @@ attendance, reasons, missing }`
 | `attendance` | `{ level, order, flagged }` for the attendance list |
 | `reasons` | `[{ code, rule, strength, values }]` |
 | `missing` | inputs that were blank or unusable: `[{ field, reason, course? }]` |
+| `checkMarks` | marks under 20 when the student's other marks mostly pass, so possibly a mistake: `[{ name, mark }]`. They still count in full |
 
 | reason code | values |
 | --- | --- |

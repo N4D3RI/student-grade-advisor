@@ -240,6 +240,20 @@ test("students tied for a kept place get it together", () => {
   assert.deepEqual(results.slice(-2).map((r) => [r.order, r.flagged, r.keptPlace]), [[4, true, true], [4, true, true]]);
 });
 
+test("a mark far below the rest is pointed out, and still counts in full", () => {
+  const check = (...marks) => one({ courses: marks.map((mark) => course(mark)) }, CONTEXT, RULESET).checkMarks.map((c) => c.mark);
+  assert.deepEqual(check(0, 85, 90), [0]);
+  assert.deepEqual(check(8, 85, 90, 55), [8]);
+  assert.deepEqual(check(20, 85, 90), [], "20 is not below 20");
+  assert.deepEqual(check(0, 40, 45), [], "in keeping with the other marks");
+  assert.deepEqual(check(0, 90), [], "too few marks to compare");
+  assert.deepEqual(check("F", "A", "B"), [], "a letter does not say how low");
+  assert.deepEqual(check(null, 85, 90), [], "blank is reported as missing instead");
+  const zero = one({ courses: [course(0), course(85), course(90)] }, CONTEXT, RULESET);
+  assert.equal(zero.level, "strong_signs");
+  assert.ok(zero.score > one({ courses: [course(30), course(85), course(90)] }, CONTEXT, RULESET).score - 1e-9);
+});
+
 test("attendance is its own list", () => {
   const { results } = both([
     { daysAbsent: 6 }, { daysAbsent: 9, courses: [course(40)] }, { daysAbsent: 0, courses: [course(45)] },

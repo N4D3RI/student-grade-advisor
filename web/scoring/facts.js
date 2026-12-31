@@ -149,6 +149,20 @@ function readAttendance(student, context, missing) {
   return { days: UNKNOWN, rate: UNKNOWN, values: null };
 }
 
+/**
+ * Marks worth checking before anyone acts on them: very low, while most of the
+ * student's other marks pass. Two others are needed to compare with. A real
+ * zero looks the same, so this never changes how the student is scored.
+ */
+function marksToCheck(courses, checkBelow) {
+  const read = courses.filter((course) => course.read);
+  return read.filter((course) => {
+    if (course.read.percent === null || course.read.percent >= checkBelow || course.read.margin >= 0) return false;
+    const others = read.filter((other) => other !== course);
+    return others.length >= 2 && others.filter((o) => o.read.margin >= 0).length > others.length / 2;
+  }).map(({ name, mark }) => ({ name, mark }));
+}
+
 export function studentFacts(student, context, settings) {
   const { lowMargin, closeMargin, minMarkedShare } = settings;
   const missing = [];
@@ -190,6 +204,7 @@ export function studentFacts(student, context, settings) {
 
   return {
     missing,
+    checkMarks: marksToCheck(courses, settings.checkBelow),
     margins: courses.filter(({ read }) => read).map(({ read }) => read.margin),
     // Share of the term still to come. Half is assumed when nobody said.
     remaining: elapsed === null ? 0.5 : Math.max(0, 1 - elapsed / termDays),
