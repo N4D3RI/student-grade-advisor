@@ -47,6 +47,8 @@ attendance figures began.
 
 `evaluate.js` compares past flags with what happened, for each grade and
 separately for students who were helped. Help that works makes a correct flag
-look wrong, so do not tune the rules to F1 alone.
+look wrong, so a flagged student who was or may have been helped and then passed
+counts as `unclear`. Precision and F1 come as a low and a high value around
+those. Do not tune the rules to F1 alone.
 
 Run the tests with `node --test` in this folder.

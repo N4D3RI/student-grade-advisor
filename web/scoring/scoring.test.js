@@ -173,11 +173,18 @@ test("evaluation matches a hand count", () => {
     ...rows(1, false, true, false, "not_enough_data"), ...rows(10, false, false, null),
     ...rows(2, true, null, true),
   ]);
-  assert.equal(report.all.precision.value, 3 / 8);
+  assert.equal(report.all.falseAlarms, 1);
+  assert.equal(report.all.unclear, 4, "helped, then passed");
+  assert.equal(report.all.precision.low.value, 3 / 8);
+  assert.equal(report.all.precision.high.value, 7 / 8);
   assert.equal(report.all.recall.value, 3 / 4);
-  assert.equal(report.all.f1, 6 / 12);
+  assert.equal(report.all.f1.low, 6 / 12);
+  assert.equal(report.all.f1.high, 14 / 16);
   assert.equal(report.all.baseRate.value, 4 / 19);
-  assert.equal(report.notHelped.precision.value, 3 / 4, "help makes correct flags look wrong");
+  assert.deepEqual(report.notHelped.precision.low, report.notHelped.precision.high);
+  assert.equal(report.notHelped.precision.low.value, 3 / 4);
+  const passed = { flagged: true, struggled: false };
+  assert.equal(evaluate([{ ...passed, helped: null }]).all.unclear, 1, "unknown help is unclear");
   assert.equal(report.outcomeUnknown, 2);
   assert.equal(report.helpUnknown, 10);
   assert.equal(report.missedForLackOfData, 1);
@@ -192,8 +199,8 @@ test("evaluation matches a hand count", () => {
 
 test("evaluation with nothing to measure returns null, not zero", () => {
   const { all } = evaluate([]);
-  assert.equal(all.precision.value, null);
-  assert.equal(all.f1, null);
+  assert.equal(all.precision.low.value, null);
+  assert.equal(all.f1.low, null);
   assert.throws(() => evaluate([{ struggled: true }]), /flagged/);
 });
 
