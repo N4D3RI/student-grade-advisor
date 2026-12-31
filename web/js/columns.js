@@ -30,11 +30,14 @@ function fieldFor(header, values) {
   return FIELDS.find((f) => f.names.includes(h))?.key;
 }
 
+const percents = (rows, i) => rows.filter((r) => /^\d+(\.\d+)?\s*%?$/.test((r.cells[i] ?? "").trim())).length;
+
 export function guessMapping(headers, rows) {
   const mapping = Object.fromEntries(FIELDS.map((f) => [f.key, -1]));
   headers.forEach((header, i) => {
     const key = fieldFor(header, rows.map((r) => r.cells[i] ?? ""));
-    if (key && mapping[key] === -1) mapping[key] = i;
+    // Percentages say more than letters, so a file with both uses the percentages.
+    if (key && (mapping[key] === -1 || (key === "grade" && percents(rows, i) > percents(rows, mapping.grade)))) mapping[key] = i;
   });
   return mapping;
 }

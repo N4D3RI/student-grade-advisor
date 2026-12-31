@@ -4,8 +4,10 @@
 import { FileProblem } from "./csv.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
-// Marks that are normal in an export but say nothing about how a class is going.
-const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "P", "PASS", "I", "INC", "W", "WD", "NG", "CR", "EX"]);
+// Normal in an export, but no mark yet.
+const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "I", "INC"]);
+// Passed, left, or never graded. The class cannot be failed, so it is not counted at all.
+const NOT_GRADED = new Set(["P", "PASS", "W", "WD", "NG", "CR", "EX"]);
 
 // Optional history. Each has a name for messages and a test for a usable value.
 const PRIOR = {
@@ -71,6 +73,7 @@ export function buildRoster(tables, settings) {
 
   function readGrade(row, s, get, report) {
     const text = get(row, "grade").toUpperCase();
+    if (NOT_GRADED.has(text)) return;
     const name = get(row, "course") || "Overall grade";
     let mark = number(text);
     if (mark === null && LETTERS.test(text)) mark = text;
@@ -136,10 +139,32 @@ export function buildRoster(tables, settings) {
   if (!list.length) throw new FileProblem("No students were found in these files.");
   if (!has.grades && !has.attendance) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
   for (const s of list) s.name ||= `Student ${s.studentId}`;
+  blankUngraded(list, issues);
   // Some rules depend on how far into the term it is. The longest enrollment in the file says so.
   const longest = list.reduce((most, s) => Math.max(most, s.daysEnrolled ?? 0), 0);
   const schoolDays = settings.schoolDays ?? (longest || null);
-  return { students: list, issues, has, settings: { ...settings, schoolDays } };
+  const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
+  return { students: list, issues, has, settings: { ...settings, schoolDays, termDays } };
+}
+
+// Some systems export 0 for a class whose teacher has not entered anything. When most of a
+// class has exactly 0, those zeros are read as no mark yet.
+function blankUngraded(students, issues) {
+  const classes = Map.groupBy(students.flatMap((s) => s.courses).filter((c) => c.mark !== null), (c) => c.name);
+  for (const [name, marks] of classes) {
+    const zeros = marks.filter((c) => c.mark === 0);
+    if (marks.length < 5 || zeros.length <= marks.length / 2) continue;
+    for (const c of zeros) c.mark = null;
+    issues.push(`${name}: ${zeros.length} of ${marks.length} students have a 0, so those were read as not graded yet.`);
+  }
+}
+
+// Weekdays after one date, up to and including another. Holidays are not known, so it runs a little high.
+export function weekdaysAfter(from, to) {
+  const end = Date.parse(`${to}T12:00Z`);
+  let days = 0;
+  for (let d = Date.parse(`${from}T12:00Z`) + 864e5; d <= end && days < 260; d += 864e5) if (new Date(d).getUTCDay() % 6) days++;
+  return days;
 }
 
 // The share of school days missed, or null when it is not known.

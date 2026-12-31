@@ -24,7 +24,8 @@ function groupOf(result) {
   if (result.attendance.order !== null) return "attendance";
   return result.level === "not_enough_data" ? "unknown" : "none";
 }
-const LARGEST_FILE = 20 * 1024 * 1024;
+const MB = 1024 * 1024;
+const largest = (name) => (name.toLowerCase().endsWith(".json") ? 200 : 20);
 
 const start = () => ({ roster: null, records: [], results: new Map(), changes: null, scorer: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
 let state = start();
@@ -142,7 +143,7 @@ function problem(error) {
 async function open(files) {
   if (!files.length) return;
   try {
-    for (const f of files) if (f.size > LARGEST_FILE) throw new FileProblem(`${f.name} is larger than 20 MB, which is more than this version can read.`);
+    for (const f of files) if (f.size > largest(f.name) * MB) throw new FileProblem(`${f.name} is larger than ${largest(f.name)} MB, which is more than this version can read.`);
     const texts = await Promise.all(files.map(async (f) => ({ name: f.name, text: decode(new Uint8Array(await f.arrayBuffer())) })));
     const saved = texts.filter((t) => t.name.toLowerCase().endsWith(".json"));
     if (saved.length) {
@@ -177,7 +178,7 @@ function check(texts, sample) {
 }
 
 function score({ students, settings }) {
-  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: null, listLength: state.perWeek };
+  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: settings.termDays ?? null, listLength: state.perWeek };
   const scored = scoreAll(students.map(forScoring), context, RULESET);
   state.scorer = scored.scorer;
   state.results = new Map(scored.results.map((r) => [r.studentId, r]));
@@ -324,9 +325,10 @@ function checkPage() {
       field("Records are from", input("recordsDate", { type: "date" })),
       field("Lowest passing grade (%)", input("passingMark", { type: "number", min: 1, max: 100 })),
       field("Semester or term", input("term", { type: "text", maxLength: 60 })),
-      field("Term ends (optional)", input("termEnds", { type: "date" })),
+      field("Last day of the term (optional)", input("termEnds", { type: "date" })),
       days,
     ),
+    h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
     h("div", { className: "row" }, button("Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
       show({ page: state.roster ? "week" : "start" });
@@ -603,7 +605,7 @@ function studentPage(index) {
     change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
     needed.length > 0 && h("h2", {}, "What it takes to pass"),
     needed.length > 0 && h("ul", {}, needed.map((n) => h("li", {}, n))),
-    needed.length > 0 && h("p", { className: "small soft" }, "A rough estimate. It assumes graded work is spread evenly over a 90-day semester."),
+    needed.length > 0 && h("p", { className: "small soft" }, `A rough estimate. It assumes graded work is spread evenly over a semester of about ${settings.termDays ?? RULESET.settings.termDays} school days.`),
     h("h2", {}, "Suggested next step"),
     h("p", { className: "step" }, nextStep(result)),
     h("h2", {}, "Help given"),

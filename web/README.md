@@ -18,7 +18,9 @@ It is a plain static site with no build step and no dependencies, so any static 
 
 CSV exports, with one row per student and class for grades, and one row per student for attendance. They can be separate files or one. A student ID column is required. Columns are matched by name, and the counselor confirms them before anything is shown.
 
-* Grades: percentages, or letters from A to F. A 4 point scale is refused, not guessed.
+* Grades: percentages, or letters from A to F. If a file has both, it uses the percentages, because they say more. A 4 point scale is refused, not guessed.
+* A class marked P, W, NG, CR or EX is left out, because it cannot be failed.
+* When most students in a class have exactly 0, those zeros are read as not graded yet, and the counselor is told.
 * Attendance: days absent with days enrolled, or an attendance percentage.
 * Anything unreadable is treated as unknown and listed for the counselor. It never becomes a zero.
 * Attendance has to cover this semester only, not the whole year.
@@ -54,7 +56,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 
 ## The work file
 
-JSON with `format`, `formatVersion`, `perWeek`, `roster` and `records`. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first put on the weekly list or opened.
+JSON with `format`, `formatVersion`, `perWeek`, `roster`, `rules` and `records`. `rules` holds each set of scoring rules once, and a prediction gives its position there. Version 1 files, which repeated the rules in every prediction, still open. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first put on the weekly list or opened.
 
 | Type | What it holds |
 | --- | --- |
