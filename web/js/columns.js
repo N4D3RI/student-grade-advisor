@@ -166,8 +166,9 @@ export function useOfRow(table) {
   };
 }
 
-export function readTable(name, text) {
-  const all = parseCsv(text);
+// `source` is the text of a file, or the rows of a sheet.
+export function readTable(name, source) {
+  const all = typeof source === "string" ? parseCsv(source) : source;
   // Some systems print a school name or date above the real header row.
   const score = (row) => row.cells.filter((c) => fieldFor(c, [])).length;
   let at = 0;
@@ -179,6 +180,23 @@ export function readTable(name, text) {
   const headers = all[at].cells.map((c, i) => c || `Column ${i + 1}`);
   fillFromLetters({ headers, rows });
   return { name, headers, rows, mapping: guessMapping(headers, rows), periods: null };
+}
+
+// The tables in a file. A workbook has one for each sheet with student IDs. If it has none, its first
+// sheet is used, so that the counselor can choose the columns.
+export function readTables({ name, text, sheets }) {
+  if (!sheets) return [readTable(name, text)];
+  const tables = sheets.flatMap((s) => {
+    try {
+      return [readTable(sheets.length > 1 ? `${name}, ${s.name}` : name, s.rows)];
+    } catch (error) {
+      if (error instanceof FileProblem) return []; // a sheet with notes or a title
+      throw error;
+    }
+  });
+  const listed = tables.filter((t) => t.mapping.studentId >= 0 && Object.values(t.mapping).filter((i) => i >= 0).length > 1);
+  if (!tables.length) throw new FileProblem(`${name} has no student rows.`);
+  return listed.length ? listed : tables.slice(0, 1);
 }
 
 // Returns a sentence for each thing that stops the file being read.

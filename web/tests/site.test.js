@@ -32,7 +32,12 @@ test("csv: quotes, line breaks, blank lines, other separators", () => {
 test("decode: Windows names, UTF-16 and Excel workbooks", () => {
   assert.equal(decode(Uint8Array.from([0x4a, 0x6f, 0x73, 0xe9])), "José");
   assert.equal(decode(Uint8Array.from([0xff, 0xfe, 0x41, 0])), "A");
-  assert.throws(() => decode(Uint8Array.from([0x50, 0x4b, 3, 4])), /Excel/);
+  assert.throws(() => decode(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0])), /older Excel file/);
+});
+
+test("csv: a web page with a table, as some systems export for Excel", () => {
+  const page = `<html><body><table border=1><tr><th>ID<th>Course</th><th>Score</th></tr>\n<tr><td>1</td><td><b>Art</b> &amp; Design</td><td>&nbsp;</td></tr><tr><td></td></tr></table></body></html>`;
+  assert.deepEqual(parseCsv(page), [{ line: 1, cells: ["ID", "Course", "Score"] }, { line: 2, cells: ["1", "Art & Design", ""] }]);
 });
 
 test("columns: Grade is a year or a mark depending on its values", () => {
@@ -65,6 +70,19 @@ test("roster: joins files by ID and keeps leading zeros", () => {
   assert.deepEqual(r.students[0].courses.map((c) => c.mark), [55, "B+"]);
   assert.equal(r.students[0].daysAbsent, 9);
   assert.equal(r.students[1].name, "Student 7");
+});
+
+test("roster: an ID that lost its zeros in Excel is the same student, and a shortened one is refused", () => {
+  const r = read(["ID,Course,Score\n1234,Art,55\n1235,Art,80", "ID,Days Absent,Days Enrolled\n001234,9,60\n001235.0,0,60"]);
+  assert.deepEqual(r.students.map((s) => [s.studentId, s.shownId, s.daysAbsent]), [["1234", "001234", 9], ["1235", "001235", 0]]);
+  assert.equal(forScoring(r.students[0]).shownId, undefined);
+  assert.throws(() => read("ID,Course,Score\n1.00E+09,Art,55\n1.00E+09,Art,80"), /shortened the student IDs/);
+});
+
+test("roster: grades given as shares are read as percentages", () => {
+  const marks = (...values) => read(`ID,Course,Score\n${values.map((v, i) => `${i},Art,${v}`).join("\n")}`).students.map((s) => s.courses[0].mark);
+  assert.deepEqual(marks(0.855, 1, 0, "F"), [85.5, 100, 0, "F"]);
+  assert.deepEqual(marks(0.5, 88, 91), [0.5, 88, 91], "a single low grade is what it says");
 });
 
 test("roster: unreadable values become unknown and are reported, never 0", () => {

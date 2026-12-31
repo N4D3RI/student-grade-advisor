@@ -4,7 +4,7 @@
 import { absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
-import { FIELDS, mappingProblems, needsSchoolDays, readTable, usePeriods } from "./columns.js";
+import { FIELDS, mappingProblems, needsSchoolDays, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
@@ -12,6 +12,7 @@ import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring, guessSchoolDays } from "./roster.js";
 import { sampleFiles, sampleFinals } from "./sample.js";
+import { isWorkbook, readWorkbook } from "./xlsx.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
@@ -128,7 +129,7 @@ function filePicker(text, className = "", use = open) {
   const input = h("input", {
     type: "file",
     multiple: true,
-    accept: ".csv,.tsv,.txt,.json,.xlsx",
+    accept: ".csv,.tsv,.txt,.text,.json,.xlsx,.xls",
     onchange: () => {
       use([...input.files]);
       input.value = "";
@@ -145,9 +146,18 @@ function problem(error) {
   scrollTo(0, 0);
 }
 
+// Each file as { name, text }, or { name, sheets } for an Excel workbook.
 function readFiles(files) {
   for (const f of files) if (f.size > largest(f.name) * MB) throw new FileProblem(`${f.name} is larger than ${largest(f.name)} MB, which is more than this version can read.`);
-  return Promise.all(files.map(async (f) => ({ name: f.name, text: decode(new Uint8Array(await f.arrayBuffer())) })));
+  return Promise.all(files.map(async (f) => {
+    const { name } = f;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    try {
+      return isWorkbook(bytes) ? { name, sheets: await readWorkbook(bytes) } : { name, text: decode(bytes) };
+    } catch (error) {
+      throw error instanceof FileProblem ? new FileProblem(`${name}: ${error.message}`) : error;
+    }
+  }));
 }
 
 async function open(files) {
@@ -180,7 +190,7 @@ function check(texts, sample) {
   const sameTerm = before && (before.termEnds ? before.termEnds >= today() : termOf(before.recordsDate) === termOf(today()));
   pending = {
     sample,
-    tables: texts.map((t) => readTable(t.name, t.text)),
+    tables: texts.flatMap(readTables),
     settings: { term: sameTerm ? before.term : termOf(today()), termEnds: sameTerm ? before.termEnds : "", recordsDate: today(), passingMark: before?.passingMark ?? 60, schoolDays: null, restarts: sameTerm ? restartsOf(before) : [], restartsKnown: sameTerm ? before.restartsKnown === true : false },
   };
   matchPeriods();
@@ -266,7 +276,7 @@ function startPage() {
     h("h1", {}, "Know which students to see this week"),
     h("p", {}, "Open the grades and attendance files you export from your student information system. You get a short list for the week of students who may fail a class this semester, with the reasons, what changed since last time, and a next step."),
     h("div", { className: "row" }, filePicker("Open files", "main"), button("Try it with made-up students", () => check(sampleFiles(), true))),
-    h("p", { className: "soft" }, "You can choose more than one file at once, or drop them here. Files must be CSV. To carry on from last time, open the work file you saved."),
+    h("p", { className: "soft" }, "You can choose more than one file at once, or drop them here. Excel (.xlsx) and CSV files both work. To carry on from last time, open the work file you saved."),
     h("h2", {}, "Test it on a semester that is over"),
     h("p", {}, "See how many of the students who failed a class the list would have named, using a past semester at your own school."),
     h("div", { className: "row" }, button("Test a past semester", () => show({ page: "test" }))),
@@ -291,7 +301,7 @@ function testPage() {
     if (!files.length) return;
     try {
       const texts = await readFiles(files);
-      test[key] = texts.map((t) => readTable(t.name, t.text));
+      test[key] = texts.flatMap(readTables);
       show({ page: "test" }, { push: false, keepPlace: true });
     } catch (error) {
       problem(error);
@@ -749,7 +759,7 @@ function listPage() {
   const draw = () => {
     const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = entries()
-      .filter(({ student: s }) => (!state.gradeLevel || s.gradeLevel === Number(state.gradeLevel)) && words.every((w) => `${s.name} ${s.studentId}`.toLowerCase().includes(w)))
+      .filter(({ student: s }) => (!state.gradeLevel || s.gradeLevel === Number(state.gradeLevel)) && words.every((w) => `${s.name} ${s.studentId} ${s.shownId ?? ""}`.toLowerCase().includes(w)))
       .sort(inOrder);
     groups.replaceChildren(
       ...Object.entries(GROUPS).map(([group, title]) => {
@@ -837,7 +847,7 @@ function studentPage(index) {
   return [
     button("Back", () => history.back(), "link"),
     h("h1", {}, student.name),
-    h("p", { className: "soft" }, [student.gradeLevel && `Grade ${student.gradeLevel}`, `ID ${studentId}`, GROUPS[groupOf(result)]].filter(Boolean).join(", ")),
+    h("p", { className: "soft" }, [student.gradeLevel && `Grade ${student.gradeLevel}`, `ID ${student.shownId ?? studentId}`, GROUPS[groupOf(result)]].filter(Boolean).join(", ")),
     trialNotice(),
     h("h2", {}, "Why"),
     result.reasons.length

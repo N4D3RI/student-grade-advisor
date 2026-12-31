@@ -16,7 +16,10 @@ It is a plain static site with no build step and no dependencies, so any static 
 
 ## Files it reads
 
-CSV exports, with one row per student and class for grades, and one row per student for attendance. They can be separate files or one. A student ID column is required. Columns are matched by name, and the counselor confirms them before anything is shown.
+Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with one row per student and class for grades, and one row per student for attendance. They can be separate files or one. A student ID column is required. Columns are matched by name, and the counselor confirms them before anything is shown.
+
+* In a workbook, every sheet with student IDs is used, except hidden ones. Numbers are read as they look in Excel, so 0.86 shown as 86% is 86%. Older `.xls` files and files with a password have to be saved as `.xlsx` or CSV first. Systems that export a web page and call it an Excel file work too.
+* Student 001234 in one file and 1234 in another is the same student, because Excel drops zeros in front. When Excel has shortened long IDs to numbers like 1.00E+09, the file is refused, because students can no longer be told apart.
 
 * Grades: percentages, or letters from A to F. If a file has both, it uses the percentages, because they say more, and the letter where the percentage is blank or 0. A 4 point scale is refused, not guessed.
 * Grades for several grading periods, as a column for each (`Q1`, `Q2`, `S1`) or a row for each with a column that names the period, as in a PowerSchool stored grades export. Quarters, nine weeks, six weeks, marking periods, trimesters and semesters are recognized by their usual names. From the date, the site works out which are the newest, which are from earlier in the semester and which are last semester's. A semester grade that is kept up to date is used by itself. Exams are not used. The counselor sees the choice and can change it. When the newest grades are from a grading period that is over, by its date or because the file has later grades, they are taken as final.
@@ -29,7 +32,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * Some schools start grades over every quarter or six weeks. When newer records show it, the site says so, and grades from before the restart keep counting toward the semester. The counselor can undo that or enter the day. With a column for each quarter or for the semester, nothing has to be noticed.
 * GPA before this semester (on a 4 point scale), last semester's class grades, and the number of classes failed last semester, if a file has them. They are optional and help most early in the semester. Last semester's grades can be a column next to this semester's or a file of their own, with that column chosen as "Grade last semester".
 * When the work file has records from the end of last term, those grades and results are used for whatever the files leave out.
-* Excel workbooks, daily attendance rows and one column per class are not read yet.
+* Daily attendance rows and one column per class are not read yet.
 
 ## Privacy
 
@@ -42,7 +45,8 @@ CSV exports, with one row per student and class for grades, and one row per stud
 
 | File | Job |
 | --- | --- |
-| `js/csv.js`, `js/columns.js`, `js/roster.js` | Read files, match columns, build one entry per student |
+| `js/csv.js`, `js/xlsx.js` | Turn a text file or a workbook into rows |
+| `js/columns.js`, `js/roster.js` | Match columns, build one entry per student |
 | `js/schoolyear.js` | Recognize names such as Q1, S1 or 2nd six weeks, and tell which grades are the newest |
 | [`scoring/`](scoring/README.md) | Decide who shows warning signs. Replaceable, and never given a name |
 | `js/periods.js` | Notice when grades started over, and find what each class stood at before |
