@@ -40,7 +40,9 @@ export const PER_WEEK = 10;
 export const validPerWeek = (n) => Number.isInteger(n) && n >= 1 && n <= 200;
 
 const now = () => new Date().toISOString();
-const stamp = (type) => ({ type, id: crypto.randomUUID(), recordedOn: now() });
+// Not crypto.randomUUID, which is missing when a school serves its copy over plain http.
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+const stamp = (type) => ({ type, id: newId(), recordedOn: now() });
 const latest = (records, type, studentId, term) =>
   records.findLast((r) => r.type === type && r.studentId === studentId && r.term === term) ?? null;
 
