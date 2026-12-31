@@ -2,6 +2,7 @@
 // Text from files only ever enters the page as text, never as HTML.
 
 import { absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
+import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
@@ -9,7 +10,7 @@ import { byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring, guessSchoolDays } from "./roster.js";
-import { sampleFiles } from "./sample.js";
+import { sampleFiles, sampleFinals } from "./sample.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
@@ -31,6 +32,8 @@ const start = () => ({ roster: null, records: [], results: new Map(), changes: n
 let state = start();
 // Files waiting on the column check. They replace nothing until that page is confirmed.
 let pending = null;
+// A test on a past semester. It never touches the current work and is not saved.
+let test = { files: [], finals: [], done: null };
 
 const $ = (id) => document.getElementById(id);
 
@@ -69,7 +72,7 @@ function say(message) {
 
 // ---- Moving between pages. The address never changes, so no student ID reaches browser history.
 
-const PAGES = { start: startPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, student: (view) => studentPage(view.index) };
+const PAGES = { start: startPage, test: testPage, tested: testedPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, student: (view) => studentPage(view.index) };
 const TABS = [["week", "This week"], ["list", "All students"], ["results", "Semester results"]];
 
 let current = { page: "start" };
@@ -92,9 +95,10 @@ function show(view, { push = true, scroll = 0, keepPlace = false } = {}) {
 
 addEventListener("popstate", (event) => {
   let view = event.state?.view ?? { page: "start" };
-  if (view.page === "check" && !pending) view = { page: "week" };
+  if (view.page === "check" && !pending) view = { page: test.done ? "test" : "week" };
+  if (view.page === "tested" && !test.done) view = { page: "test" };
   if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "week" };
-  if (!["start", "check"].includes(view.page) && !state.roster) view = { page: "start" };
+  if (!["start", "check", "test", "tested"].includes(view.page) && !state.roster) view = { page: "start" };
   show(view, { push: false, scroll: event.state?.scroll ?? 0 });
 });
 
@@ -119,13 +123,13 @@ function drawHeader() {
 
 // ---- Opening, saving and closing
 
-function filePicker(text, className = "") {
+function filePicker(text, className = "", use = open) {
   const input = h("input", {
     type: "file",
     multiple: true,
     accept: ".csv,.tsv,.txt,.json,.xlsx",
     onchange: () => {
-      open([...input.files]);
+      use([...input.files]);
       input.value = "";
     },
   });
@@ -140,11 +144,15 @@ function problem(error) {
   scrollTo(0, 0);
 }
 
+function readFiles(files) {
+  for (const f of files) if (f.size > largest(f.name) * MB) throw new FileProblem(`${f.name} is larger than ${largest(f.name)} MB, which is more than this version can read.`);
+  return Promise.all(files.map(async (f) => ({ name: f.name, text: decode(new Uint8Array(await f.arrayBuffer())) })));
+}
+
 async function open(files) {
   if (!files.length) return;
   try {
-    for (const f of files) if (f.size > largest(f.name) * MB) throw new FileProblem(`${f.name} is larger than ${largest(f.name)} MB, which is more than this version can read.`);
-    const texts = await Promise.all(files.map(async (f) => ({ name: f.name, text: decode(new Uint8Array(await f.arrayBuffer())) })));
+    const texts = await readFiles(files);
     const saved = texts.filter((t) => t.name.toLowerCase().endsWith(".json"));
     if (saved.length) {
       if (texts.length > 1) throw new FileProblem("Open a saved work file by itself.");
@@ -177,9 +185,13 @@ function check(texts, sample) {
   show({ page: "check" });
 }
 
-function score({ students, settings }) {
-  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: settings.termDays ?? null, listLength: state.perWeek };
-  const scored = scoreAll(students.map(forScoring), context, RULESET);
+function scoreRoster({ students, settings }, listLength) {
+  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: settings.termDays ?? null, listLength };
+  return scoreAll(students.map(forScoring), context, RULESET);
+}
+
+function score(roster) {
+  const scored = scoreRoster(roster, state.perWeek);
   state.scorer = scored.scorer;
   state.results = new Map(scored.results.map((r) => [r.studentId, r]));
   return scored;
@@ -239,6 +251,9 @@ function startPage() {
     h("p", {}, "Open the grades and attendance files you export from your student information system. You get a short list for the week of students who may fail a class this semester, with the reasons, what changed since last time, and a next step."),
     h("div", { className: "row" }, filePicker("Open files", "main"), button("Try it with made-up students", () => check(sampleFiles(), true))),
     h("p", { className: "soft" }, "You can choose more than one file at once, or drop them here. Files must be CSV. To carry on from last time, open the work file you saved."),
+    h("h2", {}, "Test it on a semester that is over"),
+    h("p", {}, "See how many of the students who failed a class the list would have named, using a past semester at your own school."),
+    h("div", { className: "row" }, button("Test a past semester", () => show({ page: "test" }))),
     h("h2", {}, "Student records stay on this computer"),
     h("p", {}, "Files are read inside your browser and are not sent anywhere. Nothing is kept after you close the page unless you save it yourself. Check with your school before using real records."),
   );
@@ -254,10 +269,92 @@ for (const type of ["dragover", "dragleave", "drop"]) {
   });
 }
 
-function checkPage() {
-  const { tables, settings } = pending;
+// The two sets of files for a test: partway through the semester, and how it ended.
+function testPage() {
+  const pick = (key) => async (files) => {
+    if (!files.length) return;
+    try {
+      const texts = await readFiles(files);
+      test[key] = texts.map((t) => readTable(t.name, t.text));
+      show({ page: "test" }, { push: false, keepPlace: true });
+    } catch (error) {
+      problem(error);
+    }
+  };
+  const chosen = (key) => test[key].length > 0 && h("p", { className: "soft" }, `Chosen: ${test[key].map((t) => t.name).join(", ")}`);
+  const next = (files, finals, settings, sample) => {
+    pending = { sample, tables: files, finals, settings: { term: "Past semester", termEnds: "", recordsDate: "", passingMark: 60, schoolDays: null, ...settings } };
+    show({ page: "check" });
+  };
+  const madeUp = () => next(...[sampleFiles({ earlier: true, count: 400 }), sampleFinals(400)].map((files) => files.map((f) => readTable(f.name, f.text))), { recordsDate: today(21) }, true);
+  return [
+    button("Back", () => history.back(), "link"),
+    h("h1", {}, "Test the list on a semester that is over"),
+    h("p", {}, "You need two exports from the same semester. The list is worked out from the first one only, then compared with the second. Nothing is saved, and the files stay on this computer."),
+    h("h2", {}, "1. Grades from partway through"),
+    h("p", {}, "For example, first quarter or progress report grades. Add attendance for the same days, and last year's GPA, if you have them."),
+    h("div", { className: "row" }, filePicker("Choose files", "", pick("files"))),
+    chosen("files"),
+    h("h2", {}, "2. Final grades"),
+    h("p", {}, "The grade each class ended with. It can be the same file, if it has a column for each."),
+    h("div", { className: "row" }, filePicker("Choose files", "", pick("finals"))),
+    chosen("finals"),
+    h("div", { className: "row after" }, button("Continue", () => (test.files.length && test.finals.length ? next(test.files, test.finals, {}, false) : problem(new FileProblem("Choose both sets of files first."))), "main"), button("Try it with made-up students", madeUp)),
+  ];
+}
 
-  const columns = tables.map((table) => {
+const VERDICT = {
+  better: "The list did better than sorting by number of Fs",
+  same: "The list did about as well as sorting by number of Fs",
+  worse: "The list did worse than sorting by number of Fs",
+};
+
+function testedPage() {
+  const { result: r, settings, has, issues, sample } = test.done;
+  const of = (n, total) => `${Math.round(n)} (${percent(Math.round(n) / total)})`;
+  const headings = (...names) => h("thead", {}, h("tr", {}, names.map((n) => h("th", { scope: "col" }, n))));
+  const line = (name, ...values) => h("tr", {}, h("th", { scope: "row" }, name), values.map((v) => h("td", {}, v)));
+  const longest = r.lists.at(-1)?.length;
+  const text = backtestText(r, settings, has);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      say("Copied. It has totals only, with no names or IDs.");
+    } catch {
+      say("Your browser did not allow copying.");
+    }
+  };
+  return [
+    button("Back", () => history.back(), "link"),
+    h("h1", {}, VERDICT[verdict(r)] ?? "Too few students to compare the two lists"),
+    h("p", { className: "soft" }, `${sample ? "Made-up students. " : ""}${plural(r.students, "student")} with both, ${r.failed} of whom failed a class. Records from ${niceDate(settings.recordsDate)}.${r.unmatched ? ` ${plural(r.unmatched, "student")} had no final grade and ${r.unmatched === 1 ? "was" : "were"} left out.` : ""}`),
+    r.lists.length > 0 &&
+      h(
+        "table",
+        { className: "numbers" },
+        headings("Went on to fail a class", "This list", "Most Fs first"),
+        h("tbody", {}, r.lists.map((l) => line(`Of the first ${l.length} students`, of(l.list, l.length), of(l.simple, l.length))), r.order && line("Pairs of students in the right order", percent(r.order.list), percent(r.order.simple))),
+      ),
+    h("p", { className: "small soft after" }, "Most Fs first is the list you could make without this tool: students failing the most classes, then the lowest grade. A pair is one student who failed a class and one who did not. It is in the right order when the one who failed is higher on the list."),
+    r.noSign > 0 && h("p", {}, `${r.noSign} of the ${plural(r.failed, "student")} who failed a class had no warning sign in these records.`),
+    r.byGrade.length > 1 && h("h2", {}, "By grade level"),
+    r.byGrade.length > 1 && h("table", { className: "numbers" }, headings("Grade", "Students", "Failed a class", `Of those, in the first ${longest}`), h("tbody", {}, r.byGrade.map((g) => line(g.level, g.students, g.failed, g.caught)))),
+    issueList(issues),
+    // Totals about a handful of students can say too much about one of them.
+    r.students >= 30 && h("h2", {}, "Share the totals"),
+    r.students >= 30 && h("p", {}, "This list has never been tested at a US high school. If you pass these totals on to the people who maintain it, they can see whether it works at a school like yours. This is all there is in them:"),
+    r.students >= 30 && h("pre", {}, text),
+    h("div", { className: "row" }, r.students >= 30 && button("Copy totals", copy, "main"), button("Test another", () => {
+      test = { files: [], finals: [], done: null };
+      show({ page: "test" });
+    })),
+  ];
+}
+
+function checkPage() {
+  const { tables, finals = null, settings } = pending;
+
+  const columnsOf = (fields, title) => (table) => {
     const options = [[-1, "Not in this file"], ...table.headers.map((name, i) => [i, name])];
     const example = (i) => (i >= 0 ? (table.rows.find((r) => r.cells[i])?.cells[i] ?? "empty") : "");
     const chooser = ({ key, label }) => {
@@ -277,14 +374,18 @@ function checkPage() {
       update();
       return h("div", {}, field(label, control), hint);
     };
-    const found = FIELDS.filter((f) => table.mapping[f.key] >= 0);
-    const rest = FIELDS.filter((f) => table.mapping[f.key] < 0);
+    const found = fields.filter((f) => table.mapping[f.key] >= 0);
+    const rest = fields.filter((f) => table.mapping[f.key] < 0);
     return [
-      h("h2", {}, table.name, h("span", { className: "count" }, `, ${plural(table.rows.length, "row")}`)),
+      h("h2", {}, title, table.name, h("span", { className: "count" }, `, ${plural(table.rows.length, "row")}`)),
       h("div", { className: "fields" }, found.map(chooser)),
       rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.map(chooser))),
     ];
-  });
+  };
+  const columns = [
+    ...tables.map(columnsOf(FIELDS, finals && "Partway through: ")),
+    ...(finals ?? []).map(columnsOf(FIELDS.filter((f) => ["studentId", "course", "grade"].includes(f.key)), "Final grades: ")),
+  ];
 
   const input = (key, props) =>
     h("input", {
@@ -311,10 +412,12 @@ function checkPage() {
       const problems = mappingProblems(tables, settings);
       if (!settings.recordsDate) problems.push("Enter the date the records are from.");
       if (!settings.term) problems.push("Enter the semester or term.");
+      for (const t of finals ?? []) if (t.mapping.studentId < 0 || t.mapping.grade < 0) problems.push(`${t.name}: choose the student ID and the final grade.`);
       if (!(settings.passingMark > 0 && settings.passingMark <= 100)) problems.push("Enter a lowest passing grade from 1 to 100.");
       if (problems.length) throw new FileProblem(problems.join(" "));
       if (daysKnown()) settings.schoolDays = null;
       const roster = buildRoster(tables, settings);
+      if (finals) return showTest(roster);
       // Made-up and real students never share one work file.
       const mixing = pending.sample !== state.sample;
       if (mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
@@ -330,6 +433,15 @@ function checkPage() {
     }
   };
 
+  const showTest = (roster) => {
+    const ended = buildRoster(finals.map((t) => ({ ...t, mapping: { ...Object.fromEntries(FIELDS.map((f) => [f.key, -1])), studentId: t.mapping.studentId, course: t.mapping.course, grade: t.mapping.grade } })), settings);
+    const result = backtest(roster, scoreRoster(roster, null), ended);
+    if (!result.students) throw new FileProblem("No student is in both sets of files. Check that the student IDs match.");
+    test = { ...test, done: { result, settings: roster.settings, has: roster.has, issues: [...roster.issues, ...ended.issues], sample: pending.sample } };
+    pending = null;
+    show({ page: "tested" });
+  };
+
   return [
     h("h1", {}, "Check that this is right"),
     h("p", {}, "These columns were matched for you. Change any that are wrong."),
@@ -338,17 +450,17 @@ function checkPage() {
     h(
       "div",
       { className: "fields" },
-      field("Records are from", input("recordsDate", { type: "date" })),
+      field(finals ? "The first files are from" : "Records are from", input("recordsDate", { type: "date" })),
       field("Lowest passing grade (%)", input("passingMark", { type: "number", min: 1, max: 100 })),
-      field("Semester or term", input("term", { type: "text", maxLength: 60 })),
+      !finals && field("Semester or term", input("term", { type: "text", maxLength: 60 })),
       field("Last day of the term (optional)", input("termEnds", { type: "date" })),
       days,
     ),
     daysHint,
     h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
-    h("div", { className: "row" }, button("Show this week", confirm, "main"), button("Cancel", () => {
+    h("div", { className: "row" }, button(finals ? "Show how it did" : "Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
-      show({ page: state.roster ? "week" : "start" });
+      show({ page: finals ? "test" : state.roster ? "week" : "start" });
     })),
   ];
 }
@@ -412,10 +524,12 @@ function fileNotices() {
   const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
   return [
     absent && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
-    issues.length > 0 &&
-      h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`)),
+    issueList(issues),
   ];
 }
+const issueList = (issues) =>
+  issues.length > 0 &&
+  h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`));
 
 function weekPage() {
   const { settings } = state.roster;

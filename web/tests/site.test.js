@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { checkText, missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
+import { backtest, backtestText, verdict } from "../js/backtest.js";
 import { guessMapping, mappingProblems, readTable } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
@@ -10,7 +11,7 @@ import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/pl
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
 import { buildRoster, forScoring, guessSchoolDays, weekdaysAfter } from "../js/roster.js";
-import { sampleFiles } from "../js/sample.js";
+import { sampleFiles, sampleFinals } from "../js/sample.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
@@ -453,4 +454,57 @@ test("results: a grade that disappears never looks like a class passed", () => {
   }
   log.addHelp(records, { studentId: "1", term: "Fall", startedOn: "2026-11-05", kind: "talked", status: "completed", note: "" });
   assert.deepEqual(semesterResults(records, "Fall").fGrades, { students: 1, before: 0, after: 0 });
+});
+
+// Each student has one mark partway through and one at the end.
+const past = (rows, level = () => 9) => {
+  const csv = (column) => `ID,Grade Level,Course,Score\n${rows.map((r, i) => `s${i},${level(i)},Art,${r[column]}`).join("\n")}`;
+  const roster = read(csv(0));
+  return backtest(roster, score(roster), read(csv(1)));
+};
+const times = (n, ...row) => Array.from({ length: n }, () => row);
+
+test("past semester: counts who failed, on this list and with the most Fs first", () => {
+  // 10 failing and 10 just above passing, then 80 who are fine. All 20 fail, and 5 others.
+  const r = past([...times(10, 50, 50), ...times(10, 61, 55), ...times(5, 90, 40), ...times(75, 90, 90)]);
+  assert.deepEqual([r.students, r.failed, r.noSign, r.unmatched], [100, 25, 5, 0]);
+  assert.deepEqual(r.lists, [{ length: 10, list: 10, simple: 10 }, { length: 20, list: 20, simple: 20 }]);
+  assert.deepEqual(r.byGrade, [{ level: 9, students: 100, failed: 25, caught: 20 }]);
+  // The 5 are tied with the 75: (20 + 5 * 0.5) / 25.
+  assert.ok(Math.abs(r.order.list - 0.9) < 1e-9 && Math.abs(r.order.simple - 0.9) < 1e-9);
+  assert.equal(r.order.margin, 0);
+  assert.equal(verdict(r), "same");
+  assert.equal(r.chances.reduce((n, c) => n + c.students, 0), 100);
+});
+
+test("past semester: ties at the cut count in part, and lists stop where the signs do", () => {
+  const r = past([...times(20, 50, 50), ...times(20, 50, 80), ...times(60, 90, 90)]);
+  assert.deepEqual(r.lists, [{ length: 10, list: 5, simple: 5 }, { length: 20, list: 10, simple: 10 }]);
+  assert.deepEqual(past([...times(5, 50, 50), ...times(95, 90, 90)]).lists, [{ length: 5, list: 5, simple: 5 }]);
+  assert.deepEqual(past(times(40, 90, 90)).lists, []);
+});
+
+test("past semester: says which list did better only when chance does not explain it", () => {
+  const order = (list, simple, margin) => verdict({ order: { list, simple, margin } });
+  assert.deepEqual([order(0.9, 0.8, 0.05), order(0.8, 0.9, 0.05), order(0.9, 0.88, 0.05)], ["better", "worse", "same"]);
+  assert.equal(verdict(past([...times(9, 50, 50), ...times(91, 90, 90)])), null, "9 failing students are too few");
+  // A year of low GPAs tells students with the same marks apart, which counting Fs cannot do.
+  const csv = (last) => `ID,Course,Score${last ? "" : ",GPA"}\n${Array.from({ length: 200 }, (_, i) => `s${i},Art,${last ? (i % 2 ? 50 : 80) : `62,${i % 2 ? 1.2 : 3.6}`}`).join("\n")}`;
+  const roster = read(csv(false));
+  const r = backtest(roster, score(roster), read(csv(true)));
+  assert.deepEqual([r.order.list, r.order.simple, verdict(r)], [1, 0.5, "better"]);
+});
+
+test("past semester: the totals leave out names, IDs and small groups", () => {
+  const files = (list) => read(list.map((f) => f.text));
+  const roster = files(sampleFiles({ earlier: true, count: 400 }));
+  const r = backtest(roster, score(roster), files(sampleFinals(400)));
+  assert.ok(r.students > 390 && r.failed > 20);
+  const text = backtestText(r, roster.settings, roster.has);
+  assert.match(text, /Grade 12: \d+ students/);
+  assert.doesNotMatch(text, /S1\d\d\d|Ava|Brooks|Algebra/);
+  const few = past(times(30, 50, 50), (i) => (i < 9 ? 12 : 9));
+  assert.deepEqual(few.byGrade.map((g) => [g.level, g.students]), [[9, 21]]);
+  // Someone without a final grade is left out, not counted as passing.
+  assert.deepEqual([past([...times(5, 50, ""), ...times(20, 50, 50)])].map((x) => [x.students, x.unmatched]), [[20, 5]]);
 });
