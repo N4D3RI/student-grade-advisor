@@ -3,8 +3,8 @@
 export class FileProblem extends Error {}
 
 export function decode(bytes) {
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    throw new FileProblem("This is an Excel workbook. In Excel, choose File, Save As, CSV, then open that file here.");
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf) {
+    throw new FileProblem("This is an older Excel file, or one with a password. In Excel, choose File, Save As, and pick Excel Workbook (.xlsx) or CSV without a password. Then open that file here.");
   }
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
@@ -28,9 +28,19 @@ function guessDelimiter(text) {
   return Object.keys(counts).reduce((a, b) => (counts[b] > counts[a] ? b : a));
 }
 
+// Some systems call a web page with a table in it an Excel file.
+const isPage = (text) => /^\s*<(!doctype html|html|head|body|meta|style|table)\b/i.test(text);
+function parsePage(text) {
+  const inside = (html, tags) => Array.from(html.matchAll(new RegExp(`<(${tags})\\b[^>]*>([\\s\\S]*?)(?=</?(?:${tags}|tr|table)\\b|$)`, "gi")), (m) => m[2]);
+  const plain = (html) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#0?39;|&apos;/gi, "'").replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim();
+  const rows = Array.from(text.matchAll(/<tr\b[^>]*>([\s\S]*?)(?=<\/?tr\b|<\/table\b|$)/gi), (m, i) => ({ line: i + 1, cells: inside(m[1], "td|th").map(plain) }));
+  return rows.filter((r) => r.cells.some(Boolean));
+}
+
 // Returns [{ line, cells }]. `line` is the line in the file where the row starts.
 export function parseCsv(input) {
   const text = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (isPage(text)) return parsePage(text);
   const delimiter = guessDelimiter(text);
   const rows = [];
   let cells = [];

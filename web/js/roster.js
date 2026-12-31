@@ -16,13 +16,25 @@ const PRIOR = {
 
 const courseName = (row, get) => get(row, "course") || "Overall grade";
 
+// Excel drops zeros in front, so 001234 in one file can be 1234 in another. A file that has both
+// means two students, and then IDs are taken as written.
+const withoutZeros = (id) => (/^\d+(\.0+)?$/.test(id) ? id.replace(/\.0+$/, "").replace(/^0+(?=\d)/, "") : id);
+function idReader(tables) {
+  const clash = tables.some(({ rows, mapping: m }) => {
+    const ids = new Set(rows.map((r) => (r.cells[m.studentId] ?? "").trim()));
+    return new Set([...ids].map(withoutZeros)).size < ids.size;
+  });
+  return clash ? (id) => id : withoutZeros;
+}
+
 function number(text) {
   const t = text.replace(/\s*%$/, "").replace(/^(-?\d+),(\d+)$/, "$1.$2");
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null;
 }
 
-// Each student has the shape the scoring module takes, plus a name that scoring never sees:
-// { studentId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
+// Each student has the shape the scoring module takes, plus a name and the ID as written, which
+// scoring never sees:
+// { studentId, shownId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
 //   courses: [{ name, mark, earlier }], prior: { gpa, attendanceRate, failedClasses, courses } }
 // A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0. `earlier` is only
 // there when the files have grades from finished grading periods of this semester.
@@ -32,6 +44,7 @@ export function buildRoster(tables, settings) {
   const has = { grades: false, attendance: false };
   const dropped = new Set(); // classes left or passed
   const averaged = new Set(); // students whose days missed are the average of their classes
+  const readId = idReader(tables);
 
   for (const table of tables) {
     const { mapping: m, rows } = table;
@@ -39,7 +52,14 @@ export function buildRoster(tables, settings) {
     const useOf = m.period >= 0 && table.periods ? useOfRow(table) : () => "now";
     const wholeYear = [];
     const absences = new Map();
-    const get = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
+    const written = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
+    // Excel can export 85% as 0.85.
+    const values = (key) => rows.map((r) => number(written(r, key))).filter((n) => n !== null);
+    const shares = new Set(["grade", "earlierGrade", "earlierGrade2", "lastGrade"].filter((key) => values(key).some((n) => n % 1) && values(key).every((n) => n <= 1)));
+    const get = (row, key) => {
+      const text = written(row, key);
+      return shares.has(key) && number(text) !== null ? String(Number((number(text) * 100).toFixed(4))) : text;
+    };
     const report = (row, what) => issues.push(`${table.name}, line ${row.line}: ${what}`);
 
     const highest = (key) => rows.reduce((most, r) => Math.max(most, number(get(r, key)) ?? -Infinity), -Infinity);
@@ -54,14 +74,19 @@ export function buildRoster(tables, settings) {
     if (!gpaScale) issues.push(`${table.name}: the GPA column goes above 5, so it was left out. This version reads a 4 point scale.`);
 
     for (const row of rows) {
-      const id = get(row, "studentId");
+      const shownId = get(row, "studentId").replace(/^(\d+)\.0+$/, "$1");
+      const id = readId(shownId);
       if (!id) {
         report(row, "no student ID, so the row was skipped.");
         continue;
       }
+      if (/^\d(\.\d+)?E\+\d+$/i.test(id)) {
+        throw new FileProblem(`${table.name}: Excel has shortened the student IDs to numbers like ${id}. Export the file again, and open it here without saving it in Excel first.`);
+      }
       let s = students.get(id);
+      if (s && shownId.length > s.shownId.length) s.shownId = shownId;
       if (!s) {
-        s = { studentId: id, name: "", gradeLevel: null, daysEnrolled: null, daysAbsent: null, attendanceRate: null, courses: [], prior: { gpa: null, attendanceRate: null, failedClasses: null, courses: [] } };
+        s = { studentId: id, shownId, name: "", gradeLevel: null, daysEnrolled: null, daysAbsent: null, attendanceRate: null, courses: [], prior: { gpa: null, attendanceRate: null, failedClasses: null, courses: [] } };
         students.set(id, s);
       }
 
@@ -284,4 +309,4 @@ export function absenceRate(student, schoolDaysElapsed) {
   return student.attendanceRate === null ? null : 1 - student.attendanceRate;
 }
 
-export const forScoring = ({ name, ...rest }) => rest;
+export const forScoring = ({ name, shownId, ...rest }) => rest;
