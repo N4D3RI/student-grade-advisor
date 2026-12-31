@@ -23,7 +23,8 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * When most students in a class have exactly 0, those zeros are read as not graded yet, and the counselor is told.
 * Attendance: days absent with days enrolled, or an attendance percentage.
 * Anything unreadable is treated as unknown and listed for the counselor. It never becomes a zero.
-* Attendance has to cover this semester only, not the whole year.
+* Attendance should cover this semester only. If it covers far more days than the semester has had so far, the share of days missed is still used, and the counselor is told.
+* How far into the semester it is comes from the days enrolled, or from the counselor. Without either it is worked out from the dates, assuming a start in late August or late January.
 * GPA before this semester (on a 4 point scale), last semester's class grades, and the number of classes failed last semester, if a file has them. They are optional and help most early in the semester. Last semester's grades can be a column next to this semester's or a file of their own, with that column chosen as "Grade last semester".
 * When the work file has records from the end of last term, those grades and results are used for whatever the files leave out.
 * Excel workbooks, daily attendance rows and one column per class are not read yet.

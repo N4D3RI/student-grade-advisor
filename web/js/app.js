@@ -8,7 +8,7 @@ import { FileProblem, decode } from "./csv.js";
 import { byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
-import { absenceRate, buildRoster, forScoring } from "./roster.js";
+import { absenceRate, buildRoster, forScoring, guessSchoolDays } from "./roster.js";
 import { sampleFiles } from "./sample.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
@@ -268,7 +268,7 @@ function checkPage() {
           onchange: (e) => {
             table.mapping[key] = Number(e.target.value);
             update();
-            days.hidden = !needsSchoolDays(tables);
+            showDays();
           },
         },
         options,
@@ -286,9 +286,25 @@ function checkPage() {
     ];
   });
 
-  const input = (key, props) => h("input", { value: settings[key] ?? "", ...props, oninput: (e) => (settings[key] = props.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value.trim()) });
+  const input = (key, props) =>
+    h("input", {
+      value: settings[key] ?? "",
+      ...props,
+      oninput: (e) => {
+        settings[key] = props.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value.trim();
+        showDays();
+      },
+    });
   const days = field("School days so far this semester", input("schoolDays", { type: "number", min: 1, max: 366 }));
-  days.hidden = !needsSchoolDays(tables);
+  const daysHint = h("p", { className: "small soft" });
+  // Not asked for when the file counts the days itself.
+  const daysKnown = () => tables.some((t) => t.mapping.daysEnrolled >= 0) && !needsSchoolDays(tables);
+  function showDays() {
+    days.hidden = daysKnown();
+    const guess = settings.recordsDate ? guessSchoolDays(settings) : null;
+    daysHint.textContent = guess && !days.hidden ? `Going by these dates, about ${guess} school days have passed. Enter the number if you know it. An early grade counts for less than a late one.` : "";
+  }
+  showDays();
 
   const confirm = () => {
     try {
@@ -297,7 +313,7 @@ function checkPage() {
       if (!settings.term) problems.push("Enter the semester or term.");
       if (!(settings.passingMark > 0 && settings.passingMark <= 100)) problems.push("Enter a lowest passing grade from 1 to 100.");
       if (problems.length) throw new FileProblem(problems.join(" "));
-      if (!needsSchoolDays(tables)) settings.schoolDays = null;
+      if (daysKnown()) settings.schoolDays = null;
       const roster = buildRoster(tables, settings);
       // Made-up and real students never share one work file.
       const mixing = pending.sample !== state.sample;
@@ -328,6 +344,7 @@ function checkPage() {
       field("Last day of the term (optional)", input("termEnds", { type: "date" })),
       days,
     ),
+    daysHint,
     h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
     h("div", { className: "row" }, button("Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
