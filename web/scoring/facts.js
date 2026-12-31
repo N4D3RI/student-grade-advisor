@@ -83,15 +83,15 @@ const usableMarks = (marks, passingPercent) =>
 /**
  * One mark for the semester so far. Some schools start marks over every quarter
  * or six weeks and average them at the end, so each finished one counts once.
- * The current one counts for less until it has enough school days behind it.
- * Without finished ones this is the mark itself.
+ * The current one counts for less until it has enough school days behind it, or
+ * its grading period is over. Without finished ones this is the mark itself.
  */
-export function semesterMark({ mark, earlier }, { periodDays, passingPercent }, { fullPeriodDays }) {
+export function semesterMark({ mark, earlier }, { periodDays, periodOver, passingPercent }, { fullPeriodDays }) {
   const finished = usableMarks(earlier, passingPercent);
   if (finished.length === 0) return mark;
   const parts = finished.map((m) => ({ ...markMargin(m, passingPercent), weight: 1 }));
   const now = markMargin(mark, passingPercent);
-  if (now) parts.push({ ...now, weight: Math.min(1, (periodDays ?? fullPeriodDays) / fullPeriodDays) });
+  if (now) parts.push({ ...now, weight: periodOver === true ? 1 : Math.min(1, (periodDays ?? fullPeriodDays) / fullPeriodDays) });
   const total = (value) => parts.reduce((sum, part) => sum + part.weight * value(part), 0);
   const margin = total((part) => part.margin) / total(() => 1);
   return parts.every(({ percent }) => percent === null) ? closestLetter(margin) : Math.round(margin + passingPercent);
@@ -242,10 +242,11 @@ export function studentFacts(student, context, settings) {
         field: "mark", course: name, reason: notGiven(mark) ? "not_given" : "not_usable",
       });
     }
-    const soFar = semesterMark({ mark, earlier }, { periodDays, passingPercent: context.passingPercent }, settings);
+    const soFar = semesterMark({ mark, earlier }, { periodDays, periodOver: context.periodOver, passingPercent: context.passingPercent }, settings);
     return { name, mark, soFar, now, finished, read: markMargin(soFar, context.passingPercent), confirmed: confirmed === true };
   });
-  const doubtful = marksToCheck(courses, settings.checkBelow);
+  // Once a grading period is over its marks are final, and a very low one is there to stay.
+  const doubtful = context.periodOver === true ? [] : marksToCheck(courses, settings.checkBelow);
 
   const prior = student.prior ?? {};
   const gpa = readNumber(prior.gpa, "prior.gpa", 0, 5, missing);

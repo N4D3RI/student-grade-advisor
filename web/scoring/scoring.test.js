@@ -326,6 +326,19 @@ test("a mark that started over, with nothing known from before, is treated like 
   assert.ok(added(...known) < added(...courses.slice(0, 2)));
 });
 
+test("once a grading period is over its marks are final, and a very low one counts in full", () => {
+  const courses = [course(5, "Algebra"), course(85, "Art"), course(88, "Band")];
+  const at = (periodOver, first = courses[0]) =>
+    one({ courses: [first, ...courses.slice(1)], daysEnrolled: 45, prior: null }, { ...CONTEXT, schoolDaysElapsed: 45, periodOver }, RULESET);
+  assert.deepEqual(at(undefined).checkMarks, [courses[0]]);
+  assert.deepEqual(at(true).checkMarks, []);
+  assert.ok(at(true).score > at(undefined).score);
+  assert.equal(at(true).score, at(undefined, { ...courses[0], confirmed: true }).score, "as if someone had checked it");
+  assert.deepEqual(at("yes"), at(undefined), "only true counts");
+  const soFar = (periodOver) => semesterMark({ mark: 40, earlier: [80] }, { periodDays: 3, periodOver, passingPercent: 60 }, RULESET.settings);
+  assert.deepEqual([soFar(false), soFar(true)], [73, 60], "a finished period counts as a whole one");
+});
+
 test("the counselor sets the list length", () => {
   const many = [40, 45, 50, 55].map((mark) => ({ courses: [course(mark)] }));
   const flagged = (listLength) => both(many, { listLength }).results.map((r) => r.flagged);

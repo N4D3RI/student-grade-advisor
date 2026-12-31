@@ -135,14 +135,14 @@ export function addCheck(records, { studentId, term, course, mark, verdict }) {
 // One prediction for every student, including those with no signs and those with too little
 // data. Without them, nobody could later count the students the tool missed.
 export function addPredictions(records, roster, scored) {
-  const { term, termEnds, recordsDate, schoolDays, passingMark } = roster.settings;
+  const { term, termEnds, recordsDate, schoolDays, passingMark, periodOver } = roster.settings;
   const period = periodDays(roster.settings);
   const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
   const { scorer, target, rules, listLength } = scored;
 
   roster.students.forEach((student, i) => {
     const { level, order, flagged, keptPlace, score, risk, attendance, reasons, missing, checkMarks } = scored.results[i];
-    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), passingPercent: passingMark };
+    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), ...(periodOver && { periodOver }), passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
     // The id is built from its contents, so opening the same file again adds nothing.

@@ -7,7 +7,7 @@ import { backtest, backtestText, verdict } from "../js/backtest.js";
 import { guessMapping, mappingProblems, readTable, usePeriods } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
-import { earlierMarks, guessRestart, marksIn, mayHaveStartedOver, periodDays, restartSince, withRestart } from "../js/periods.js";
+import { contextOf, earlierMarks, guessRestart, marksIn, mayHaveStartedOver, periodDays, periodOver, restartSince, withRestart } from "../js/periods.js";
 import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
@@ -18,9 +18,8 @@ import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
 const SETTINGS = { term: "Fall", termEnds: "2027-01-22", recordsDate: "2026-12-01", passingMark: 60, schoolDays: null };
-const context = (s = SETTINGS) => ({ recordsDate: s.recordsDate, schoolDaysElapsed: s.schoolDays, passingPercent: s.passingMark });
 const read = (csv, settings = SETTINGS) => buildRoster([].concat(csv).map((t, i) => readTable(`f${i}.csv`, t)), settings);
-const score = (roster) => scoreAll(roster.students.map(forScoring), context(roster.settings), RULESET);
+const score = (roster) => scoreAll(roster.students.map(forScoring), contextOf(roster.settings), RULESET);
 const cells = (text) => parseCsv(text).map((r) => r.cells);
 
 test("csv: quotes, line breaks, blank lines, other separators", () => {
@@ -234,6 +233,26 @@ test("grading periods: the day the newest one began is guessed, and never as jus
   assert.deepEqual(log.forThisTerm(next, records).students[0].courses.slice(0, 2).map((c) => c.earlier), [[70], undefined]);
 });
 
+test("grading periods: grades from one that is over are final, by its date or by what the file has after it", () => {
+  const over = (part, recordsDate, more = {}) => periodOver({ part, parts: 2, ended: false }, { recordsDate, schoolDays: null, termEnds: "", ...more });
+  assert.deepEqual([over(1, "2026-10-01"), over(1, "2026-10-26"), over(2, "2026-10-26"), over(0, "2026-12-20")], [false, true, false, false]);
+  assert.equal(over(1, "2026-10-01", { schoolDays: 45 }), true, "from the days the counselor entered");
+  assert.equal(over(1, ""), false);
+
+  const ended = (row, when) => withPeriods(`ID,Course,Q1,Q2,S1\n1,Art,${row}\n2,Art,${row}`, when).periods.ended;
+  assert.deepEqual([ended("70,,", { date: "2026-10-01" }), ended("70,80,", { date: "2026-11-20" })], [false, false]);
+  assert.deepEqual([ended("70,80,75", { over: true }), ended("70,,75", { over: true }), ended("70,,", { over: true })], [true, true, false]);
+
+  // A 5 in a quarter that is over is no longer work in progress, and the work file remembers why.
+  const records = [];
+  const low = (periodOver) => gradebook((s, c) => (s === 0 && c === 0 ? 5 : 90), { recordsDate: "2026-10-28", schoolDays: 45, ...(periodOver && { periodOver }) });
+  const [running, done] = [score(low(false)), score(low(true))].map(({ results }) => results[0]);
+  assert.deepEqual([running.checkMarks.length, done.checkMarks.length], [1, 0]);
+  assert.ok(done.score > running.score);
+  addTo(records, low(true));
+  assert.equal(records[0].inputs.periodOver, true);
+});
+
 test("roster: days missed in each class are averaged, and one figure for the day wins", () => {
   const byClass = "ID,Course,Score,Absences,Days Enrolled\n1,Art,70,2,60\n1,Math,80,6,60\n1,PE,50,10,60\n2,Art,80,1,60\n2,Math,80,1,60";
   const r = read(byClass);
@@ -264,7 +283,7 @@ test("scoring: every reason the rule set can give has its own wording", () => {
 });
 
 test("scoring: what it takes to pass is shown as an estimate, or as out of reach", () => {
-  const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,58,0,45\n2,Art,10,0,80\n3,Art,F,0,45\n4,Art,95,0,45"));
+  const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,58,0,45\n2,Art,10,0,80\n3,Art,F,0,45\n4,Art,95,0,45", { ...SETTINGS, termEnds: "" }));
   // Day 80 of 90: (60 * 90 - 58 * 80) / 10 = 76.
   assert.equal(neededToPass(results[0])[0], "Art: about 76% on the remaining work");
   assert.match(neededToPass(results[1])[0], /out of reach/);
@@ -478,7 +497,7 @@ test("periods: grades from before a restart keep counting, in the list, the chan
   // 40 now is failing, but the semester is not. It stood at 65 before.
   const change = allChanges(records, third).byStudent.get("s0");
   assert.equal(change, undefined);
-  const { results } = scoreAll(log.forThisTerm(third, records).students.map(forScoring), { ...context(third.settings), periodDays: 5 }, RULESET);
+  const { results } = scoreAll(log.forThisTerm(third, records).students.map(forScoring), { ...contextOf(third.settings), periodDays: 5 }, RULESET);
   assert.match(reasonText(results[0].reasons[0]), /^Close to failing 5 of 5 classes: Class 0 \(61%, from 50% and 80% and 40%\), Class 1/);
 
   const spring = gradebook(steady, { term: "Spring", recordsDate: "2027-02-01", termEnds: "2027-06-18" });
