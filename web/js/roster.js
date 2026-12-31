@@ -154,11 +154,21 @@ export function buildRoster(tables, settings) {
   if (!has.grades && !has.attendance) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
   for (const s of list) s.name ||= `Student ${s.studentId}`;
   blankUngraded(list, issues);
-  // Some rules depend on how far into the term it is. The longest enrollment in the file says so.
-  const longest = list.reduce((most, s) => Math.max(most, s.daysEnrolled ?? 0), 0);
-  const schoolDays = settings.schoolDays ?? (longest || null);
+  const schoolDays = daysIntoTerm(list, settings, issues);
   const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
   return { students: list, issues, has, settings: { ...settings, schoolDays, termDays } };
+}
+
+// How far into the term it is decides how much an early grade is trusted. The counselor says
+// so, or the longest enrollment in the file. The dates give a guess when neither does.
+function daysIntoTerm(students, settings, issues) {
+  const guess = guessSchoolDays(settings);
+  const longest = students.reduce((most, s) => Math.max(most, s.daysEnrolled ?? 0), 0);
+  if (settings.schoolDays) return settings.schoolDays;
+  if (!longest || guess === null || longest <= guess + 35) return longest || guess;
+  // In spring, many exports count days since August. The shares missed are used as they are.
+  issues.push(`Attendance covers ${longest} school days, more than this semester so far. The list assumes about ${guess} days of the semester have passed. If that is wrong, enter the last day of the term.`);
+  return guess;
 }
 
 // Some systems export 0 for a class whose teacher has not entered anything. When most of a
@@ -173,12 +183,30 @@ function blankUngraded(students, issues) {
   }
 }
 
-// Weekdays after one date, up to and including another. Holidays are not known, so it runs a little high.
+// Weekdays after one date, up to and including another, without the last week of December.
+// Other holidays are not known, so it runs a little high.
 export function weekdaysAfter(from, to) {
   const end = Date.parse(`${to}T12:00Z`);
   let days = 0;
-  for (let d = Date.parse(`${from}T12:00Z`) + 864e5; d <= end && days < 260; d += 864e5) if (new Date(d).getUTCDay() % 6) days++;
+  for (let d = Date.parse(`${from}T12:00Z`) + 864e5; d <= end && days < 260; d += 864e5) {
+    const day = new Date(d);
+    const date = day.toISOString().slice(5, 10);
+    if (day.getUTCDay() % 6 && date < "12-24" && date !== "01-01") days++;
+  }
   return days;
+}
+
+// How many school days of the semester have passed, going by the dates alone. A US semester has
+// about 88 and most start in late August or late January. Null in January, when one ends and
+// the next begins.
+export function guessSchoolDays({ recordsDate, termEnds }) {
+  const left = termEnds && termEnds >= recordsDate ? weekdaysAfter(recordsDate, termEnds) : null;
+  const [year, date] = [recordsDate.slice(0, 4), recordsDate.slice(5)];
+  let passed = null;
+  if (left !== null && left <= 90) passed = 88 - left;
+  else if (date >= "08-01") passed = weekdaysAfter(`${year}-08-25`, recordsDate);
+  else if (date > "01-25") passed = weekdaysAfter(`${year}-01-20`, recordsDate);
+  return passed === null ? null : Math.min(88, Math.max(3, passed));
 }
 
 // The share of school days missed, or null when it is not known.

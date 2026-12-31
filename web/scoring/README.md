@@ -31,8 +31,9 @@ for a missing `daysEnrolled`. List classes that have no mark yet, because they
 count too.
 
 **context**: `{ recordsDate, schoolDaysElapsed, termDays, passingPercent,
-listLength }`. `schoolDaysElapsed` counts school days since the semester began,
-and the attendance figures must cover the same days. `termDays` is the length of
+listLength }`. `schoolDaysElapsed` counts school days since the semester began.
+A guess is much better than `null`, which means half way: wrong by a few days
+costs next to nothing, and assuming half costs 2 to 4 points in the first weeks. `termDays` is the length of
 the semester, 90 if `null`. `listLength` is how many students the counselor
 wants to see, a tenth of the file if `null`.
 
@@ -93,43 +94,47 @@ most. Without this, wrong zeros pushed out students who needed help.
 
 ## How well it does
 
-Version 5 was set on half of each set of real records, then compared once with
-version 4 on the other half, with the rule for replacing version 4 written down
-beforehand.
+Each row compares the list with what a counselor can do without this tool:
+students sorted by GPA before the first marks, and after that the students
+failing the most classes first, then the lowest mark.
 
-| Students not used to set it | What was measured | Version 4 | Version 5 |
-| --- | --- | --- | --- |
-| 1,386 at a high school in Ningbo, China, midterm to semester grade | A student who failed a class ranked above one who did not | 92.3% | 93.1% |
-| The same | Share of a list of 10% who went on to fail a class | 87.7% | 89.3% |
-| The same | Share of a list of 20% who did | 87.8% | 88.8% |
-| 313 at two high schools in Portugal, first period to final grade | Ranked above, as in the first row | 90.1% | 91.1% |
-| The same, second period to final grade | Ranked above | 94.4% | 95.8% |
-| 120 made-up US schools of kinds never used to set it | Share of a list of 10% who failed a class | 87.6% | 89.1% |
+| When | Real records | Ranked above, simple list | Version 6 | List of 20%, simple list | Version 6 |
+| --- | --- | --- | --- | --- | --- |
+| Before the first mark | China | 87.3% | 89.2% | 87.8% | 89.4% |
+| August 30 to October 16 | China | 87.7% | 91.3% | 79.8% | 85.1% |
+| A third of the year | Portugal | 91.5% | 92.2% | 83.6% | 85.5% |
+| Midterm | China | 91.4% | 93.2% | 91.3% | 93.4% |
+| Two thirds of the year | Portugal | 95.9% | 96.1% | 94.5% | 94.2% |
 
-Models trained on the first school's own records reached 93.2% on the first row,
-so there was little left to gain from training on these inputs.
+"Ranked above" is how often a student who went on to fail a class was placed
+ahead of one who did not. "List of 20%" is the share of the first 20% of
+students who went on to fail one. China is 1,386 students at a high school in
+Ningbo, set aside while the settings were chosen. The August to October row is
+733 of its seniors, from both halves of the records. Results are averaged over
+passing marks of 60, 65, 70 and 75, to stand for schools where fewer or more
+students fail. Portugal is 662 students at two high schools.
 
-Version 6 added last semester's marks and classes with no mark yet. It was
-tested against version 5 in the same way, except that the Chinese half had been
-used once before.
-
-| Students not used to set it | What was measured | Version 5 | Version 6 |
-| --- | --- | --- | --- |
-| The same 1,386 in Ningbo | Ranked above, as before | 93.1% | 93.2% |
-| The same, with 15% of their marks removed | Ranked above | 91.8% | 92.2% |
-| 120 made-up US schools, all semester | Share of a list of 10% who failed a class | 90.4% | 91.2% |
-| The same, in the first two weeks | Ranked above | 85.8% | 87.6% |
-
-The Portuguese records have neither, so nothing changed there. The gain is
-mostly in the first weeks, and that part rests on made-up schools alone.
+* **Trained models did no better.** Trained on the Chinese school's own records
+  and tried on students or semesters they had not seen, they reached 88.7%
+  before the first mark, one point less than version 6 in the first weeks, and
+  93.2% at midterm.
+* **Each version had to beat the last one** on students not used to set it, by a
+  rule written down first. Version 4 to 5 went from 92.3% to 93.1% at midterm.
+  Version 5 to 6 went from 93.1% to 93.2%, and from 91.8% to 92.2% when 15% of
+  marks were missing.
+* **No group was left out.** Split by sex, town or country, boarding, home
+  internet, mother's education and parents together or apart, no group failed
+  more often than its urgency suggested, beyond the margin of error of 1 to 3
+  points. These traits were used only for this check.
 
 What this does not show:
 
-* None of these are US schools, and neither set of records had attendance in a
-  usable form. The Chinese figures are averages over passing marks of 60, 65, 70
-  and 75, to stand for schools where fewer or more students fail.
-* The real records start at midterm or after a third of the year. The first
-  weeks have only been tested on made-up schools.
+* None of these are US schools. The records say nothing about race or income.
+* Neither set had attendance in a usable form, so what absences count for comes
+  from research and made-up schools.
+* The early exams in China cover a year's work, which says more than two or
+  three homework grades. In made-up US schools after a tenth of the semester,
+  version 6 ranked 88.5% correctly and the simple list 83.8%.
 * About 2% of the students who failed a class had no sign at midterm, so no list
   would have had them.
 

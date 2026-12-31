@@ -9,7 +9,7 @@ import { allChanges, compare } from "../js/changes.js";
 import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
-import { buildRoster, forScoring, weekdaysAfter } from "../js/roster.js";
+import { buildRoster, forScoring, guessSchoolDays, weekdaysAfter } from "../js/roster.js";
 import { sampleFiles } from "../js/sample.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
@@ -89,7 +89,26 @@ test("roster: the length of the term comes from the date it ends", () => {
   const days = (more) => read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,50,0,45", { ...SETTINGS, ...more }).settings.termDays;
   assert.equal(days({ termEnds: "2026-12-21" }), 59);
   assert.equal(days({ termEnds: "" }), null);
+  assert.equal(weekdaysAfter("2026-12-18", "2027-01-08"), 8, "without the last week of December");
   assert.equal(days({ termEnds: "2026-11-01" }), 45, "already over");
+});
+
+test("roster: the dates say how far into the semester it is when the files do not", () => {
+  const guess = (recordsDate, termEnds = "") => guessSchoolDays({ recordsDate, termEnds });
+  assert.deepEqual(["2026-08-10", "2026-10-01", "2026-12-15", "2027-01-10", "2027-02-19", "2027-06-04"].map((d) => guess(d)), [3, 27, 80, null, 22, 88]);
+  assert.equal(guess("2027-01-10", "2027-01-22"), 78, "the last day of the term says more than the month");
+  assert.equal(guess("2026-10-01", "2026-12-18"), 32);
+  assert.equal(guess("2026-10-01", "2027-06-11"), 27, "unless it is the end of the school year");
+  const at = (csv, over) => read(csv, { ...SETTINGS, termEnds: "", ...over }).settings.schoolDays;
+  const [grades, days] = ["ID,Course,Score\n1,Art,80", (n) => `ID,Course,Score,Days Absent,Days Enrolled\n1,Art,80,1,${n}`];
+  assert.equal(at(grades, { recordsDate: "2026-10-01" }), 27);
+  assert.equal(at(grades, { recordsDate: "2026-10-01", schoolDays: 33 }), 33, "the counselor knows better");
+  assert.equal(at(days(36), { recordsDate: "2026-10-01" }), 36, "and so does the file");
+  // Attendance since August, opened in February.
+  const spring = read(days(115), { ...SETTINGS, termEnds: "", recordsDate: "2027-02-19" });
+  assert.equal(spring.settings.schoolDays, 22);
+  assert.equal(spring.students[0].daysEnrolled, 115);
+  assert.match(spring.issues[0], /covers 115 school days/);
 });
 
 test("roster: refuses a 4 point scale, reports repeats and shared IDs", () => {
