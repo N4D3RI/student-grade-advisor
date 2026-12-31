@@ -1,4 +1,7 @@
-// Who to see this week. Scoring decides the order. This only decides how far down it the week reaches.
+// Who to see this week. Scoring decides the order. This decides how far down it the week reaches,
+// and when a student who has been seen gets another turn.
+
+import { isFailing } from "./changes.js";
 
 const SEEN = ["started", "completed", "declined"];
 
@@ -16,29 +19,58 @@ const compareBy = (rank) => (a, b) => (rank(a.result) ?? Infinity) - (rank(b.res
 
 export const inOrder = (a, b) => compareBy(byGrades)(a, b) || compareBy(byAttendance)(a, b) || a.student.name.localeCompare(b.student.name);
 
+// How long a student steps aside after a check-in. A guess, picked with made-up schools: when students
+// came back with every new file, ten check-ins a week went to the same few names all semester.
+export const WEEKS_ASIDE = 6;
+
+// True when the newest records show a class failing that was not failing when the student was seen.
+function failsAnotherClass(before, now) {
+  const failing = ({ inputs: { courses, passingPercent } }) => courses.filter((c) => isFailing(c.mark, passingPercent)).map((c) => c.name);
+  const then = new Set(failing(before));
+  return failing(now).some((name) => !then.has(name));
+}
+
 // `entries` are { student, result }. Returns the entries for this week with `seenOn` filled in.
-// A student seen in an earlier week steps aside so the next one gets a turn, and comes back
-// if newer records still show warning signs.
-export function weeklyPlan(entries, records, { recordsDate, perWeek, today, rank = byGrades }) {
+// A student seen in an earlier week steps aside so the next one gets a turn. With newer records,
+// they come back after six weeks, sooner if they are failing another class, and also sooner
+// if places are left over, those seen longest ago first.
+export function weeklyPlan(entries, records, { recordsDate, term, perWeek, today, rank = byGrades }) {
   const monday = weekStart(today);
-  const seenThisWeek = new Map();
-  const seenEarlier = new Set();
+  const predictions = new Map();
+  const newest = new Map();
   for (const r of records) {
-    if (r.type !== "help" || r.kind === "none" || !SEEN.includes(r.status) || r.startedOn > today) continue;
-    if (r.startedOn >= monday) seenThisWeek.set(r.studentId, r.startedOn);
-    else if (r.startedOn >= recordsDate) seenEarlier.add(r.studentId);
+    if (r.type !== "prediction" || r.term !== term) continue;
+    predictions.set(r.id, r);
+    newest.set(r.studentId, r);
   }
+  const lastVisit = new Map();
+  for (const r of records) {
+    if (r.type !== "help" || r.term !== term || r.kind === "none" || !SEEN.includes(r.status) || r.startedOn > today) continue;
+    if (!(lastVisit.get(r.studentId)?.startedOn > r.startedOn)) lastVisit.set(r.studentId, r);
+  }
+  const seenThisWeek = new Map([...lastVisit.values()].filter((r) => r.startedOn >= monday).map((r) => [r.studentId, r.startedOn]));
+  const aside = new Map(); // students stepping aside, with the date they were seen
+  for (const { studentId, startedOn, predictionId } of lastVisit.values()) {
+    if (startedOn >= monday) continue;
+    const weeks = (Date.parse(monday) - Date.parse(weekStart(startedOn))) / (7 * 864e5);
+    const [before, now] = [predictions.get(predictionId), newest.get(studentId)];
+    const back = startedOn < recordsDate && (weeks >= WEEKS_ASIDE || (before && now && failsAnotherClass(before, now)));
+    if (!back) aside.set(studentId, startedOn);
+  }
+
   // Everyone scoring has ranked, not only those it flagged, so the list can move on past students already seen.
   const ranked = entries.filter((e) => rank(e.result) !== null).sort((a, b) => compareBy(rank)(a, b) || inOrder(a, b));
-  const due = ranked.filter(({ student: { studentId: id } }) => seenThisWeek.has(id) || !seenEarlier.has(id));
-  const chosen = due.slice(0, perWeek).map((e) => ({ ...e, seenOn: seenThisWeek.get(e.student.studentId) ?? null }));
+  const visit = (e) => aside.get(e.student.studentId);
+  const due = ranked.filter((e) => !visit(e));
+  const early = ranked.filter((e) => visit(e) < recordsDate).sort((a, b) => visit(a).localeCompare(visit(b))).slice(0, Math.max(0, perWeek - due.length));
+  const chosen = [...due.slice(0, perWeek), ...early].map((e) => ({ ...e, seenOn: seenThisWeek.get(e.student.studentId) ?? null }));
   const waiting = due.slice(perWeek);
-  const last = chosen.length ? rank(chosen.at(-1).result) : null;
+  const last = waiting.length ? rank(chosen.at(-1).result) : null;
   return {
     chosen,
     waiting: waiting.length,
     // The cut between equal students is only alphabetical, so the page says so.
     tied: waiting.filter((e) => rank(e.result) === last).length,
-    seenEarlier: ranked.length - due.length,
+    aside: ranked.length - due.length - early.length,
   };
 }

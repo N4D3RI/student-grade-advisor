@@ -6,7 +6,7 @@ import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
-import { byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
+import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring, guessSchoolDays } from "./roster.js";
@@ -534,7 +534,7 @@ const issueList = (issues) =>
 function weekPage() {
   const { settings } = state.roster;
   const all = entries();
-  const week = { recordsDate: settings.recordsDate, perWeek: state.perWeek, today: today() };
+  const week = { recordsDate: settings.recordsDate, term: settings.term, perWeek: state.perWeek, today: today() };
   const plan = weeklyPlan(all, state.records, week);
   // Missing school is ranked separately. Anyone already above is not listed twice.
   const above = new Set(plan.chosen.map((e) => e.student));
@@ -563,7 +563,7 @@ function weekPage() {
     plan.chosen.some((e) => e.result.keptPlace) && "Some places are kept for students failing just one class they can still pass. Otherwise the most urgent come first.",
     plan.tied > 0 && `${plural(plan.tied, "more student")} ${plan.tied === 1 ? "ranks" : "rank"} the same as the last one here. Names decided the cut.`,
     plan.waiting > 0 && `${plural(plan.waiting, "other student")} with signs in their grades ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
-    plan.seenEarlier > 0 && `${plural(plan.seenEarlier, "student")} you saw in an earlier week will come back if newer records still show warning signs.`,
+    plan.aside > 0 && `${plural(plan.aside, "student")} you have seen ${plan.aside === 1 ? "is" : "are"} set aside so that others get a turn. Newer records bring them back after ${WEEKS_ASIDE} weeks, or sooner if they are failing another class.`,
     unknown > 0 && `${plural(unknown, "student")} ${unknown === 1 ? "has" : "have"} too little information to judge.`,
   ].filter(Boolean);
 

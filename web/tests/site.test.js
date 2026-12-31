@@ -229,7 +229,7 @@ test("week: missing school is its own list", () => {
   const roster = read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,40,0,60\n2,Art,90,12,60\n3,Art,90,6,60");
   const { results } = score(roster);
   const all = roster.students.map((student, i) => ({ student, result: results[i] }));
-  const ids = (rank) => weeklyPlan(all, [], { recordsDate: "2026-12-01", perWeek: 5, today: "2026-12-02", rank }).chosen.map((e) => e.student.studentId);
+  const ids = (rank) => weeklyPlan(all, [], { recordsDate: "2026-12-01", term: "Fall", perWeek: 5, today: "2026-12-02", rank }).chosen.map((e) => e.student.studentId);
   assert.deepEqual(ids(byGrades), ["1"]);
   assert.deepEqual(ids(byAttendance), ["2", "3"]);
 });
@@ -409,20 +409,42 @@ test("week: starts on Monday, across a new year", () => {
 test("week: keeps the scoring order, the size asked for, and gives others a turn", () => {
   const entry = (studentId, order) => ({ student: { studentId, name: studentId }, result: { order, attendance: { order: null } } });
   const all = [entry("e", null), entry("c", 2), entry("a", 1), entry("d", 2), entry("b", 2)];
-  const help = (studentId, startedOn, status = "completed", kind = "talked") => ({ type: "help", studentId, startedOn, status, kind });
-  const plan = (records, more) => weeklyPlan(all, records, { recordsDate: "2026-12-07", perWeek: 2, today: "2026-12-17", ...more });
-  const ids = (p) => p.chosen.map((e) => e.student.studentId);
+  const help = (studentId, startedOn, more) => ({ type: "help", term: "Fall", studentId, startedOn, status: "completed", kind: "talked", predictionId: `${studentId}1`, ...more });
+  const plan = (records, more) => weeklyPlan(all, records, { recordsDate: "2026-12-07", term: "Fall", perWeek: 2, today: "2026-12-17", ...more });
+  const ids = (...args) => plan(...args).chosen.map((e) => e.student.studentId);
 
-  assert.deepEqual(ids(plan([])), ["a", "b"]);
+  assert.deepEqual(ids([]), ["a", "b"]);
   assert.equal(plan([]).waiting, 2);
   assert.equal(plan([]).tied, 2);
-  // Seen this week: stays, marked. Seen last week: steps aside until newer records.
-  assert.equal(plan([help("a", "2026-12-15")]).chosen[0].seenOn, "2026-12-15");
-  assert.deepEqual(ids(plan([help("a", "2026-12-08")])), ["b", "c"]);
-  assert.deepEqual(ids(plan([help("a", "2026-12-08")], { recordsDate: "2026-12-14" })), ["a", "b"]);
-  // Planned help and "no help given" are not a check-in.
-  assert.deepEqual(ids(plan([help("a", "2026-12-08", "planned"), help("b", "2026-12-08", null, "none")])), ["a", "b"]);
+  // Planned help and "no help given" are not a check-in, and neither is one from last term.
+  assert.deepEqual(ids([help("a", "2026-12-08", { status: "planned" }), help("b", "2026-12-08", { kind: "none" })]), ["a", "b"]);
+  assert.deepEqual(ids([help("a", "2026-12-08", { term: "Spring" })]), ["a", "b"]);
   assert.deepEqual([...all].sort(inOrder).at(-1).student.studentId, "e");
+
+  // Seen this week: stays, marked. Seen earlier: steps aside, also when newer records come in.
+  assert.equal(plan([help("a", "2026-12-15")]).chosen[0].seenOn, "2026-12-15");
+  const seen = [help("a", "2026-12-08")];
+  const newer = { recordsDate: "2026-12-14" };
+  assert.deepEqual(ids(seen), ["b", "c"]);
+  assert.deepEqual(ids(seen, newer), ["b", "c"]);
+  assert.equal(plan(seen, newer).aside, 1);
+  // Back after six weeks, once there are newer records.
+  assert.deepEqual(ids(seen, { recordsDate: "2027-01-11", today: "2027-01-15" }), ["b", "c"]);
+  assert.deepEqual(ids(seen, { recordsDate: "2027-01-11", today: "2027-01-18" }), ["a", "b"]);
+  assert.deepEqual(ids(seen, { today: "2027-01-18" }), ["b", "c"]);
+  // Back early to fill places left over.
+  assert.deepEqual(ids(seen, { ...newer, perWeek: 5 }), ["b", "c", "d", "a"]);
+  assert.deepEqual(ids(seen, { perWeek: 5 }), ["b", "c", "d"]);
+});
+
+test("week: a student who is failing another class comes back early", () => {
+  const entry = (studentId, order) => ({ student: { studentId, name: studentId }, result: { order, attendance: { order: null } } });
+  const marks = (id, art, gym) => ({ type: "prediction", id, term: "Fall", studentId: "a", inputs: { passingPercent: 60, courses: [{ name: "Art", mark: art }, { name: "Gym", mark: gym }] } });
+  const help = { type: "help", term: "Fall", studentId: "a", startedOn: "2026-12-08", status: "completed", kind: "talked", predictionId: "a1" };
+  const first = (...records) => weeklyPlan([entry("a", 1), entry("b", 2)], records, { recordsDate: "2026-12-14", term: "Fall", perWeek: 1, today: "2026-12-17" }).chosen[0].student.studentId;
+  assert.equal(first(marks("a1", 50, 70), help, marks("a2", 40, 65)), "b");
+  assert.equal(first(marks("a1", 50, 70), help, marks("a2", 65, 55)), "a");
+  assert.equal(first(marks("a1", 50, null), help, marks("a2", 50, "F")), "a");
 });
 
 test("results: F grades and days missed before and after help, without claiming a cause", () => {
