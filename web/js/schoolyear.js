@@ -32,6 +32,7 @@ export function periodOf(text) {
 // `now` is the key of the newest grades, when the counselor chose them.
 // Returns the keys of the newest grades, those from earlier in the same semester, last semester's and
 // the final ones. `part` is where the newest fall among the `parts` of the semester, or 0 for all of it.
+// `ended` says that the file has grades from after them, so their grading period is over.
 export function planPeriods(found, { date = "", over = false, now: chosen } = {}) {
   const most = (...kinds) => Math.max(0, ...found.filter((p) => kinds.includes(p.kind)).map((p) => p.n));
   // T1 to T3 are trimesters. With a T4 or a semester beside them they are quarters.
@@ -64,6 +65,7 @@ export function planPeriods(found, { date = "", over = false, now: chosen } = {}
   const useTotal = total?.filled && total.filled >= 0.8 * fullest;
   const now = picked ?? (useTotal ? total : (begun.at(-1) ?? total ?? pieces[0] ?? year));
   const before = inTerm(term - 1);
+  const later = (p) => p.term === term && p.filled > 0 && (p.part > now.part || (over && p.part === 0));
   return {
     now: now?.key ?? null,
     earlier: begun.filter((p) => p.part < now.part).map((p) => p.key),
@@ -71,5 +73,6 @@ export function planPeriods(found, { date = "", over = false, now: chosen } = {}
     final,
     part: now?.part ?? 0,
     parts: parts / terms,
+    ended: now?.part > 0 && placed.some(later),
   };
 }

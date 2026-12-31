@@ -8,7 +8,8 @@ It is plain JavaScript with no dependencies. It makes no network requests and
 stores nothing.
 
 **These rules are on trial.** The order of the list did well on past records
-from high schools in China and Portugal, but has not been tested on a US school.
+from schools in China, Portugal and Brazil, but has not been tested on a US
+school.
 `rules.js` gives the source of every cutoff and marks the guesses.
 
 ```js
@@ -33,13 +34,14 @@ for a missing `daysEnrolled`. List classes that have no mark yet, because they
 count too.
 
 **context**: `{ recordsDate, schoolDaysElapsed, termDays, periodDays,
-passingPercent, listLength }`. `schoolDaysElapsed` counts school days since the
+periodOver, passingPercent, listLength }`. `schoolDaysElapsed` counts school days since the
 semester began. A guess is much better than `null`, which means half way: wrong
 by a few days costs next to nothing, and assuming half costs 2 to 4 points in
 the first weeks. `termDays` is the length of the semester, 90 if `null`.
 `periodDays` counts school days since marks last started over, `null` if they
-cover the whole semester. `listLength` is how many students the counselor wants
-to see, a tenth of the file if `null`.
+cover the whole semester. `periodOver: true` says the marks are the final ones of
+a grading period that is over, and no longer work in progress. `listLength` is how
+many students the counselor wants to see, a tenth of the file if `null`.
 
 There are two lists. The **check-in list** holds students with a sign in their
 grades, most urgent first, with 3 of every 10 places kept for students failing
@@ -96,7 +98,9 @@ Urgency comes from the chance of failing at least one class.
 A worse record never makes a student less urgent, with one exception. A mark
 under 20, when the student is mostly passing, is often a mistake or work not
 entered yet, so until it is confirmed it counts as a 40% chance of failing at
-most. Without this, wrong zeros pushed out students who needed help.
+most. Without this, wrong zeros pushed out students who needed help. Once a
+grading period is over (`periodOver`) its marks are final, and a very low one
+counts in full.
 
 `urgency()` in `score.js` has the formula and `rules.js` has its settings.
 
@@ -113,6 +117,8 @@ failing the most classes first, then the lowest mark.
 | A third of the year | Portugal | 91.5% | 92.2% | 83.6% | 85.5% |
 | Midterm | China | 91.4% | 93.2% | 91.3% | 93.4% |
 | Two thirds of the year | Portugal | 95.9% | 96.1% | 94.5% | 94.2% |
+| End of the first quarter | Brazil | 94.0% | 94.3% | 97.9% | 99.1% |
+| End of the third quarter | Brazil | 94.7% | 94.7% | 88.5% | 90.4% |
 
 "Ranked above" is how often a student who went on to fail a class was placed
 ahead of one who did not. "List of 20%" is the share of the first 20% of
@@ -121,17 +127,23 @@ Ningbo, set aside while the settings were chosen. The August to October row is
 1,120 of its seniors (387 to 733 for each passing mark), from both halves of the
 records. Results are averaged over passing marks of 60, 65, 70 and 75, to stand
 for schools where fewer or more students fail. Portugal is 662 students at two
-high schools. These are results of version 6. Version 7 gives the same ones,
-because it only changes what happens where marks start over.
+high schools. Brazil is about 23,600 students at Rio de Janeiro's city schools,
+most of them in ninth grade, also set aside beforehand. There the question is who
+averages a failing mark over the two quarters of a semester in one of three
+subjects. The results for China and Portugal are from version 6. Later versions
+give the same ones, because they only change what happens where marks start over.
 
-* **Trained models did no better.** Trained on the Chinese school's own records
-  and tried on students or semesters they had not seen, they reached 88.7%
-  before the first mark, one point less than version 6 in the first weeks, and
-  93.2% at midterm.
+* **Trained models did little better.** Trained on the Chinese school's own
+  records and tried on students or semesters they had not seen, they reached
+  88.7% before the first mark, one point less than version 6 in the first weeks,
+  and 93.2% at midterm. In Brazil, with 23,000 other students to learn from, they
+  ranked 0.1 to 0.7 points more correctly. On lists of 10% and 20% they gained
+  nothing, except 0.9 points on a list of 20% after the third quarter.
 * **Each version had to beat the last one** on students not used to set it, by a
   rule written down first. Version 4 to 5 went from 92.3% to 93.1% at midterm.
   Version 5 to 6 went from 93.1% to 93.2%, and from 91.8% to 92.2% when 15% of
-  marks were missing.
+  marks were missing. Version 7 to 8 went from 93.7% to 94.3% after the first
+  quarter in Brazil, and from 93.9% to 94.7% after the third.
 * **No group was left out.** Split by sex, town or country, boarding, home
   internet, mother's education and parents together or apart, no group failed
   more often than its urgency suggested, beyond the margin of error of 1 to 3
@@ -140,8 +152,11 @@ because it only changes what happens where marks start over.
 What this does not show:
 
 * None of these are US schools. The records say nothing about race or income.
-* Neither set had attendance in a usable form, so what absences count for comes
-  from research and made-up schools.
+* Only the Brazilian records had attendance. Once grades were known, absences
+  added little there, and counting them for more did not improve the list.
+* Rio's city hall replaced the IDs and slightly changed the numbers before it
+  published them for a data science challenge. They still hang together like real
+  grades, but its schools can hardly be told apart, so that part may be mixed up.
 * The early exams in China cover a year's work, which says more than two or
   three homework grades. In made-up US schools after a tenth of the semester,
   version 6 ranked 88.5% correctly and the simple list 83.8%.
@@ -151,8 +166,10 @@ What this does not show:
 The Portuguese records are the [UCI student performance
 data](https://archive.ics.uci.edu/dataset/320/student+performance). The Chinese
 ones were published for a [data visualization
-contest](https://github.com/yxq903/SHUZHI-DataVisualization). No records are kept
-in this repository.
+contest](https://github.com/yxq903/SHUZHI-DataVisualization), and the Brazilian
+ones for a [hiring
+challenge](https://github.com/prefeitura-rio/desafio-cientista-dados-peqc). No
+records are kept in this repository.
 
 ## Schools that start marks over
 
@@ -160,9 +177,9 @@ Many US high schools start marks from zero every quarter or six weeks and averag
 the periods, often with an exam. [Plano, Texas](https://www.pisd.edu/Page/32402),
 counts each nine weeks for 40% and the exam for 20%. The mark in the gradebook
 then covers only the current period. Up to version 6 it was taken for the whole
-semester, which put many of the wrong students first after every restart. No real
-records from such a school were found, so this was tested on 120 made-up ones,
-which were not used to set anything:
+semester, which put many of the wrong students first after every restart. The
+Brazilian records only have the marks at the end of each quarter, so this was
+tested on 120 made-up schools, which were not used to set anything:
 
 | School days since marks started over | 2 | 5 | 10 | 20 | 30 |
 | --- | --- | --- | --- | --- | --- |
@@ -182,7 +199,8 @@ at least 3 of every 10 places, counted from the top, go to students failing
 exactly one class who need an average of 95 or less to pass it. When this was
 added (version 3), it listed 61% of such students who went on to fail on made-up
 schools, up from 38%, while the share of listed students who went on to fail fell
-from 83% to 78%.
+from 83% to 78%. In the Brazilian records the price was smaller, 0.6 to 1.2 points
+on a list of 10%.
 
 Over a whole semester the kept places pay off. In 60 made-up schools with 350
 students and ten check-ins a week, they raised the share of failing students seen

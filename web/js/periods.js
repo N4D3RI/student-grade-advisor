@@ -43,6 +43,23 @@ export function guessRestart({ part, parts }, settings) {
   return isoDay(time);
 }
 
+// Whether the newest grades are from a grading period that is over. Its grades are final, so a very low
+// one is not work that still has to be entered. By date, when the file does not show it.
+export function periodOver({ part, parts, ended }, settings) {
+  const passed = settings.recordsDate && (settings.schoolDays || guessSchoolDays(settings));
+  return part > 0 && (ended || passed >= (SEMESTER / parts) * part);
+}
+
+// What scoring has to know about the records as a whole.
+export const contextOf = (settings) => ({
+  recordsDate: settings.recordsDate,
+  schoolDaysElapsed: settings.schoolDays,
+  termDays: settings.termDays ?? null,
+  periodDays: periodDays(settings),
+  periodOver: settings.periodOver === true,
+  passingPercent: settings.passingMark,
+});
+
 // Each class with one mark for the semester so far. `inputs` are those stored with a prediction.
 export const marksIn = (inputs) => inputs.courses.map((course) => ({ name: course.name, mark: semesterMark(course, inputs, RULESET.settings) }));
 

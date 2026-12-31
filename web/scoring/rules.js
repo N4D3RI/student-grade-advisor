@@ -1,7 +1,7 @@
 // The first rule set: will this student fail any class this semester?
 //
 // Status is "trial". The order of the list has been tested on past records from
-// high schools in China and Portugal (see README.md), but nothing here has been
+// schools in China, Portugal and Brazil (see README.md), but nothing here has been
 // tested on a US school. Most of the evidence for the rules is about ninth
 // graders in large US districts before the pandemic, and no study was found
 // that tested early-term cutoffs in grades 10 to 12. basis.kind is "guess"
@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "7",
+  version: "8",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -54,8 +54,8 @@ export const RULESET = {
       // Early marks drift toward the student's usual level. The pull toward it
       // is left / (1 + gone / settle), both as shares of the term, so 0.68
       // after a tenth, 0.32 after a third and 0.19 at midterm. A compromise: it
-      // measured 0.36 at midterm in China, but only 0.12 to 0.15 after a third
-      // in Portugal and at a British university.
+      // measured 0.36 at midterm in China and 0.12 to 0.13 in Brazil, and only
+      // 0.12 to 0.15 after a third in Portugal and at a British university.
       settle: 0.3,
       history: 0.4, // share of the usual level from last year's GPA, or else last semester's marks
       // For a class the student also had last semester, the share of its usual
@@ -65,10 +65,13 @@ export const RULESET = {
       sameClass: 0.5,
       failedClass: 5, // off the usual level for each class failed last semester
       failedClassMax: 2, // and no more than this many are counted
-      absence: 10, // off every mark if all days were missed, less as the term ends
+      // Off every mark if all days were missed, less as the term ends: 7 at
+      // midterm. Measured there in Brazil: 4 to 11.
+      absence: 10,
       absenceFrom: 0.05, // absences up to this share cost nothing
       // How far a mark still moves: 3 points at the end, 12 at the start. At
-      // midterm that is 7.5. Measured: 5.2 in China, 9 at a British university.
+      // midterm that is 7.5. Measured: 5.2 in China, 6.4 to 8.7 in Brazil, 9 at
+      // a British university.
       floor: 3,
       spread: 9,
       // No class is ever more than this sure to be failed, so that one hopeless
@@ -76,7 +79,9 @@ export const RULESET = {
       sure: 0.98,
       // Guess: nor is a mark that should be checked first. In the Chinese
       // records only about one in eight midterm zeros ended in a failed class.
-      // In a US gradebook a very low mark is more likely to be real.
+      // In a US gradebook a very low mark is more likely to be real. Not used
+      // when the grading period is over: in the Brazilian records 97% of such
+      // marks at the end of a quarter ended in a failed class.
       doubt: 0.4,
     },
   },

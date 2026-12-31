@@ -6,7 +6,7 @@ import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
-import { guessRestart, mayHaveStartedOver, periodDays, restartSince, restartsOf, withRestart } from "./periods.js";
+import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
@@ -196,8 +196,7 @@ function matchPeriods(only = null, now = undefined) {
 }
 
 function scoreRoster({ students, settings }, listLength) {
-  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: settings.termDays ?? null, periodDays: periodDays(settings), listLength };
-  return scoreAll(students.map(forScoring), context, RULESET);
+  return scoreAll(students.map(forScoring), { ...contextOf(settings), listLength }, RULESET);
 }
 
 function score(roster) {
@@ -466,8 +465,11 @@ function checkPage() {
   const startHint = h("p", { className: "small soft" });
   updates.push(() => {
     const period = newest();
-    startField.hidden = startHint.hidden = period !== null && period.part <= 1;
-    startHint.textContent = period ? `The newest grades are only from grading period ${period.part} of this semester. The day it began is a guess, so correct it if you know it.` : "Some schools start grades from zero every quarter or six weeks. If yours does, and these grades cover only the current one, enter the day it began.";
+    settings.periodOver = period !== null && periodOver(period, settings);
+    startField.hidden = period !== null && (period.part <= 1 || settings.periodOver);
+    startHint.hidden = startField.hidden && !settings.periodOver;
+    startHint.textContent = settings.periodOver ? `The newest grades are from grading period ${period.part} of this semester. It is over by this date, so they are taken as final.`
+      : period ? `The newest grades are only from grading period ${period.part} of this semester. The day it began is a guess, so correct it if you know it.` : "Some schools start grades from zero every quarter or six weeks. If yours does, and these grades cover only the current one, enter the day it began.";
     if (entered && !startField.hidden) return;
     const start = !period ? restarts.at(-1) : period.part <= 1 ? null : restarts.length === period.part - 1 ? restarts.at(-1) : guessRestart(period, settings);
     startedOver.value = start ?? "";
@@ -539,7 +541,7 @@ function checkPage() {
 
 const trialNotice = () =>
   state.scorer.status !== "active" &&
-  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from high schools in China and Portugal, but have not been tested on a US school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, but have not been tested on a US school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
 
 // Schools that grade by quarter start grades over partway through the semester. Taking a few days of
 // grades for the whole semester would put the wrong students first, so the counselor is told or asked.
