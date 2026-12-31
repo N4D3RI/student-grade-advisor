@@ -4,7 +4,7 @@
 
 import { markMargin, semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { weekdaysAfter } from "./roster.js";
+import { guessSchoolDays, weekdaysAfter } from "./roster.js";
 
 // When newer grades cannot be the earlier ones with more work added. From made-up schools: grades for
 // the whole semester move by a median of 0 to 4 points between two files. After starting over they
@@ -15,6 +15,8 @@ const BLANK = 0.1; // share of the earlier grades that are blank now
 const MOVED = 4; // points, for the grade in the middle
 const MOVED_PER_SHARE = 12; // the same, for each share of the time that is new
 const SAME_RESTART = 20; // school days. A date closer than this to another one corrects it.
+const SEMESTER = 88; // school days, as in roster.js
+const LEAST = 10; // school days, see guessRestart
 
 const day = 864e5;
 const isoDay = (time) => new Date(time).toISOString().slice(0, 10);
@@ -29,6 +31,17 @@ export function periodDays(settings) {
 }
 
 export const withRestart = (dates, date) => (date ? [...dates.filter((d) => d < date && weekdaysAfter(d, date) >= SAME_RESTART), date] : []);
+
+// A guess at the day the newest grading period began, when the files say which one it is. Never less
+// than ten school days ago: new grades that count too little do more harm than ones that count too much.
+export function guessRestart({ part, parts }, settings) {
+  const passed = settings.recordsDate && (settings.schoolDays || guessSchoolDays(settings));
+  if (!(part > 1) || !passed) return null;
+  const days = Math.round(Math.max(LEAST, Math.min(SEMESTER / parts, passed - (SEMESTER / parts) * (part - 1))));
+  let time = noon(settings.recordsDate);
+  while (weekdaysAfter(isoDay(time - day), settings.recordsDate) < days) time -= day;
+  return isoDay(time);
+}
 
 // Each class with one mark for the semester so far. `inputs` are those stored with a prediction.
 export const marksIn = (inputs) => inputs.courses.map((course) => ({ name: course.name, mark: semesterMark(course, inputs, RULESET.settings) }));

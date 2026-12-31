@@ -4,9 +4,9 @@
 import { absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, verdict } from "./backtest.js";
 import { CHANGES, allChanges } from "./changes.js";
-import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
+import { FIELDS, mappingProblems, needsSchoolDays, readTable, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
-import { mayHaveStartedOver, periodDays, restartSince, restartsOf, withRestart } from "./periods.js";
+import { guessRestart, mayHaveStartedOver, periodDays, restartSince, restartsOf, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
@@ -183,7 +183,16 @@ function check(texts, sample) {
     tables: texts.map((t) => readTable(t.name, t.text)),
     settings: { term: sameTerm ? before.term : termOf(today()), termEnds: sameTerm ? before.termEnds : "", recordsDate: today(), passingMark: before?.passingMark ?? 60, schoolDays: null, restarts: sameTerm ? restartsOf(before) : [], restartsKnown: sameTerm ? before.restartsKnown === true : false },
   };
+  matchPeriods();
   show({ page: "check" });
+}
+
+// Which grades are the newest depends on the date. Files the counselor has matched by hand stay as they are.
+function matchPeriods(only = null, now = undefined) {
+  const { tables, finals, settings } = pending;
+  for (const table of only ? [only] : [...tables, ...(finals ?? [])]) {
+    if (only || !table.byHand) usePeriods(table, { date: settings.recordsDate, over: Boolean(finals), final: Boolean(finals?.includes(table)), now });
+  }
 }
 
 function scoreRoster({ students, settings }, listLength) {
@@ -292,6 +301,7 @@ function testPage() {
   const chosen = (key) => test[key].length > 0 && h("p", { className: "soft" }, `Chosen: ${test[key].map((t) => t.name).join(", ")}`);
   const next = (files, finals, settings, sample) => {
     pending = { sample, tables: files, finals, settings: { term: "Past semester", termEnds: "", recordsDate: "", passingMark: 60, schoolDays: null, ...settings } };
+    matchPeriods();
     show({ page: "check" });
   };
   const madeUp = () => next(...[sampleFiles({ earlier: true, count: 400 }), sampleFinals(400)].map((files) => files.map((f) => readTable(f.name, f.text))), { recordsDate: today(21) }, true);
@@ -304,7 +314,7 @@ function testPage() {
     h("div", { className: "row" }, filePicker("Choose files", "", pick("files"))),
     chosen("files"),
     h("h2", {}, "2. Final grades"),
-    h("p", {}, "The grade each class ended with. It can be the same file, if it has a column for each."),
+    h("p", {}, "The grade each class ended with. It can be the same file. One export with every quarter and semester grade of a past year is enough for both steps."),
     h("div", { className: "row" }, filePicker("Choose files", "", pick("finals"))),
     chosen("finals"),
     h("div", { className: "row after" }, button("Continue", () => (test.files.length && test.finals.length ? next(test.files, test.finals, {}, false) : problem(new FileProblem("Choose both sets of files first."))), "main"), button("Try it with made-up students", madeUp)),
@@ -362,37 +372,65 @@ function testedPage() {
 function checkPage() {
   const { tables, finals = null, settings } = pending;
 
+  // One choice can change others, so each control says how to show the newest state.
+  const updates = [];
+  const refresh = () => updates.forEach((update) => update());
+
   const columnsOf = (fields, title) => (table) => {
     const options = [[-1, "Not in this file"], ...table.headers.map((name, i) => [i, name])];
     const example = (i) => (i >= 0 ? (table.rows.find((r) => r.cells[i])?.cells[i] ?? "empty") : "");
+    const chosen = (key, column) => {
+      const { mapping } = table;
+      mapping[key] = column;
+      table.byHand = true;
+      if (key === "grade" && column < 0) Object.assign(mapping, { earlierGrade: -1, earlierGrade2: -1 });
+      else if (key === "grade" || key === "period") matchPeriods(table, mapping.period >= 0 ? table.periods?.now : key === "grade" ? column : undefined);
+      refresh();
+    };
     const chooser = ({ key, label }) => {
       const hint = h("span", { className: "small soft" });
-      const update = () => (hint.textContent = table.mapping[key] >= 0 ? `For example: ${example(table.mapping[key])}` : "\u00a0");
-      const control = select(
-        {
-          onchange: (e) => {
-            table.mapping[key] = Number(e.target.value);
-            update();
-            showDays();
-          },
-        },
-        options,
-        table.mapping[key],
-      );
-      update();
-      return h("div", {}, field(label, control), hint);
+      const control = select({ onchange: (e) => chosen(key, Number(e.target.value)) }, options, table.mapping[key]);
+      updates.push(() => {
+        control.value = table.mapping[key];
+        hint.textContent = table.mapping[key] >= 0 ? `For example: ${example(table.mapping[key])}` : "\u00a0";
+      });
+      return key === "period" ? [h("div", {}, field(label, control), hint), newestPeriod(table)] : h("div", {}, field(label, control), hint);
     };
-    const found = fields.filter((f) => table.mapping[f.key] >= 0);
-    const rest = fields.filter((f) => table.mapping[f.key] < 0);
+    // With a column for each quarter, the choices that go together are shown together.
+    const quarters = table.periods && table.mapping.period < 0;
+    const shown = (f) => table.mapping[f.key] >= 0 || (quarters && f.key === "earlierGrade");
+    const found = fields.filter(shown);
+    const rest = fields.filter((f) => !shown(f));
     return [
       h("h2", {}, title, table.name, h("span", { className: "count" }, `, ${plural(table.rows.length, "row")}`)),
-      h("div", { className: "fields" }, found.map(chooser)),
-      rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.map(chooser))),
+      h("div", { className: "fields" }, found.flatMap(chooser)),
+      rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.flatMap(chooser))),
     ];
   };
+  // In a file with a row for each grading period, the one with the newest grades.
+  function newestPeriod(table) {
+    const names = table.periods?.found ?? [];
+    const control = select({ onchange: (e) => {
+      table.byHand = true;
+      matchPeriods(table, e.target.value);
+      refresh();
+    } }, names.map((p) => [p.key, p.label]), table.periods?.now);
+    const hint = h("span", { className: "small soft" });
+    const box = h("div", {}, field(finals?.includes(table) ? "Final grades are in" : "Newest grades are in", control), hint);
+    updates.push(() => {
+      box.hidden = table.mapping.period < 0 || !table.periods?.found.length;
+      if (box.hidden) return;
+      const { now, earlier, last, found } = table.periods;
+      if (!names.length || control.options.length !== found.length) control.replaceChildren(...found.map((p) => h("option", { value: p.key }, p.label)));
+      control.value = now;
+      const label = (key) => found.find((p) => p.key === key).label;
+      hint.textContent = [earlier.length && `Earlier this semester: ${earlier.map(label).join(", ")}.`, last && `Last semester: ${label(last)}.`].filter(Boolean).join(" ") || "\u00a0";
+    });
+    return box;
+  }
   const columns = [
     ...tables.map(columnsOf(FIELDS, finals && "Partway through: ")),
-    ...(finals ?? []).map(columnsOf(FIELDS.filter((f) => ["studentId", "course", "grade"].includes(f.key)), "Final grades: ")),
+    ...(finals ?? []).map(columnsOf(FIELDS.filter((f) => ["studentId", "course", "grade", "period"].includes(f.key)), "Final grades: ")),
   ];
 
   const input = (key, props) =>
@@ -401,21 +439,41 @@ function checkPage() {
       ...props,
       oninput: (e) => {
         settings[key] = props.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value.trim();
-        showDays();
+        if (key === "recordsDate") matchPeriods();
+        refresh();
       },
     });
   const days = field("School days so far this semester", input("schoolDays", { type: "number", min: 1, max: 366 }));
   const daysHint = h("p", { className: "small soft" });
   // Not asked for when the file counts the days itself.
   const daysKnown = () => tables.some((t) => t.mapping.daysEnrolled >= 0) && !needsSchoolDays(tables);
-  function showDays() {
+  updates.push(() => {
     days.hidden = daysKnown();
     const guess = settings.recordsDate ? guessSchoolDays(settings) : null;
     daysHint.textContent = guess && !days.hidden ? `Going by these dates, about ${guess} school days have passed. Enter the number if you know it. An early grade counts for less than a late one.` : "";
-  }
-  showDays();
+  });
+
+  // Some schools start grades over every quarter or six weeks. The files may say which one this is.
   const restarts = restartsOf(settings);
-  const startedOver = h("input", { type: "date", value: restarts.at(-1) ?? "", onchange: (e) => Object.assign(settings, { restarts: withRestart(restarts, e.target.value), restartsKnown: true }) });
+  const known = settings.restartsKnown;
+  let entered = false;
+  const newest = () => tables.find((t) => t.periods)?.periods ?? null;
+  const startedOver = h("input", { type: "date", value: restarts.at(-1) ?? "", onchange: (e) => {
+    entered = true;
+    Object.assign(settings, { restarts: withRestart(restarts, e.target.value), restartsKnown: true });
+  } });
+  const startField = field("Grades started over on (optional)", startedOver);
+  const startHint = h("p", { className: "small soft" });
+  updates.push(() => {
+    const period = newest();
+    startField.hidden = startHint.hidden = period !== null && period.part <= 1;
+    startHint.textContent = period ? `The newest grades are only from grading period ${period.part} of this semester. The day it began is a guess, so correct it if you know it.` : "Some schools start grades from zero every quarter or six weeks. If yours does, and these grades cover only the current one, enter the day it began.";
+    if (entered && !startField.hidden) return;
+    const start = !period ? restarts.at(-1) : period.part <= 1 ? null : restarts.length === period.part - 1 ? restarts.at(-1) : guessRestart(period, settings);
+    startedOver.value = start ?? "";
+    Object.assign(settings, { restarts: start ? withRestart(restarts, start) : [], restartsKnown: period ? true : known });
+  });
+  refresh();
 
   const confirm = () => {
     try {
@@ -436,7 +494,7 @@ function checkPage() {
       state = { ...start(), records, sample: pending.sample, unsaved: state.unsaved, perWeek: state.perWeek };
       if (state.sample && !records.length) addSampleHistory(settings);
       state.roster = roster;
-      noteRestart(roster);
+      if (!newest()) noteRestart(roster);
       record();
       pending = null;
       show({ page: "week" });
@@ -446,7 +504,7 @@ function checkPage() {
   };
 
   const showTest = (roster) => {
-    const ended = buildRoster(finals.map((t) => ({ ...t, mapping: { ...Object.fromEntries(FIELDS.map((f) => [f.key, -1])), studentId: t.mapping.studentId, course: t.mapping.course, grade: t.mapping.grade } })), settings);
+    const ended = buildRoster(finals.map((t) => ({ ...t, mapping: { ...Object.fromEntries(FIELDS.map((f) => [f.key, -1])), studentId: t.mapping.studentId, course: t.mapping.course, grade: t.mapping.grade, period: t.mapping.period } })), settings);
     const result = backtest(roster, scoreRoster(roster, null), ended);
     if (!result.students) throw new FileProblem("No student is in both sets of files. Check that the student IDs match.");
     test = { ...test, done: { result, settings: roster.settings, has: roster.has, issues: [...roster.issues, ...ended.issues], sample: pending.sample } };
@@ -467,11 +525,11 @@ function checkPage() {
       !finals && field("Semester or term", input("term", { type: "text", maxLength: 60 })),
       field("Last day of the term (optional)", input("termEnds", { type: "date" })),
       days,
-      field("Grades started over on (optional)", startedOver),
+      startField,
     ),
     daysHint,
     h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a term of ${RULESET.settings.termDays} school days is assumed.`),
-    h("p", { className: "small soft" }, "Some schools start grades from zero every quarter or six weeks. If yours does, and these grades cover only the current one, enter the day it began."),
+    startHint,
     h("div", { className: "row" }, button(finals ? "Show how it did" : "Show this week", confirm, "main"), button("Cancel", () => {
       pending = null;
       show({ page: finals ? "test" : state.roster ? "week" : "start" });

@@ -18,14 +18,15 @@ It is a plain static site with no build step and no dependencies, so any static 
 
 CSV exports, with one row per student and class for grades, and one row per student for attendance. They can be separate files or one. A student ID column is required. Columns are matched by name, and the counselor confirms them before anything is shown.
 
-* Grades: percentages, or letters from A to F. If a file has both, it uses the percentages, because they say more. A 4 point scale is refused, not guessed.
+* Grades: percentages, or letters from A to F. If a file has both, it uses the percentages, because they say more, and the letter where the percentage is blank or 0. A 4 point scale is refused, not guessed.
+* Grades for several grading periods, as a column for each (`Q1`, `Q2`, `S1`) or a row for each with a column that names the period, as in a PowerSchool stored grades export. Quarters, nine weeks, six weeks, marking periods, trimesters and semesters are recognized by their usual names. From the date, the site works out which are the newest, which are from earlier in the semester and which are last semester's. A semester grade that is kept up to date is used by itself. Exams are not used. The counselor sees the choice and can change it.
 * A class marked P, W, NG, CR or EX is left out, because it cannot be failed.
 * When most students in a class have exactly 0, those zeros are read as not graded yet, and the counselor is told.
-* Attendance: days absent with days enrolled, or an attendance percentage.
+* Attendance: days absent with days enrolled, or an attendance percentage. When a file counts absences in each class, a student gets the average of their classes, unless another file has one figure for the day.
 * Anything unreadable is treated as unknown and listed for the counselor. It never becomes a zero.
 * Attendance should cover this semester only. If it covers far more days than the semester has had so far, the share of days missed is still used, and the counselor is told.
 * How far into the semester it is comes from the days enrolled, or from the counselor. Without either it is worked out from the dates, assuming a start in late August or late January.
-* Some schools start grades over every quarter or six weeks. When newer records show it, the site says so, and grades from before the restart keep counting toward the semester. The counselor can undo that or enter the day. A column with the grade for the semester so far works best, if the school has one.
+* Some schools start grades over every quarter or six weeks. When newer records show it, the site says so, and grades from before the restart keep counting toward the semester. The counselor can undo that or enter the day. With a column for each quarter or for the semester, nothing has to be noticed.
 * GPA before this semester (on a 4 point scale), last semester's class grades, and the number of classes failed last semester, if a file has them. They are optional and help most early in the semester. Last semester's grades can be a column next to this semester's or a file of their own, with that column chosen as "Grade last semester".
 * When the work file has records from the end of last term, those grades and results are used for whatever the files leave out.
 * Excel workbooks, daily attendance rows and one column per class are not read yet.
@@ -42,6 +43,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 | File | Job |
 | --- | --- |
 | `js/csv.js`, `js/columns.js`, `js/roster.js` | Read files, match columns, build one entry per student |
+| `js/schoolyear.js` | Recognize names such as Q1, S1 or 2nd six weeks, and tell which grades are the newest |
 | [`scoring/`](scoring/README.md) | Decide who shows warning signs. Replaceable, and never given a name |
 | `js/periods.js` | Notice when grades started over, and find what each class stood at before |
 | `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
@@ -62,7 +64,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 
 ## Testing it on a past semester
 
-"Test a past semester" on the first page takes grades from partway through a semester (with attendance and GPA if there are any) and the final grades. It works out the list from the first set only, then counts how many of the students on it went on to fail a class. Beside it is the list a counselor could make without this tool: students failing the most classes first, then the lowest grade. The page says one list did better only when the difference is larger than chance would explain.
+"Test a past semester" on the first page takes grades from partway through a semester (with attendance and GPA if there are any) and the final grades. One export with every quarter and semester grade of a past year does for both: it tests the last semester, or the one the date falls in. It works out the list from the first set only, then counts how many of the students on it went on to fail a class. Beside it is the list a counselor could make without this tool: students failing the most classes first, then the lowest grade. The page says one list did better only when the difference is larger than chance would explain.
 
 Nothing is saved or sent. "Copy totals" gives counts with no names or IDs, leaves out groups under 10 students, and is not offered for fewer than 30. Those totals are what this project lacks most, because the scoring has not been tested on a US school. `js/backtest.js` does the counting.
 
