@@ -2,6 +2,7 @@
 // and when a student who has been seen gets another turn.
 
 import { isFailing } from "./changes.js";
+import { marksIn } from "./periods.js";
 
 const SEEN = ["started", "completed", "declined"];
 
@@ -25,7 +26,7 @@ export const WEEKS_ASIDE = 6;
 
 // True when the newest records show a class failing that was not failing when the student was seen.
 function failsAnotherClass(before, now) {
-  const failing = ({ inputs: { courses, passingPercent } }) => courses.filter((c) => isFailing(c.mark, passingPercent)).map((c) => c.name);
+  const failing = ({ inputs }) => marksIn(inputs).filter((c) => isFailing(c.mark, inputs.passingPercent)).map((c) => c.name);
   const then = new Set(failing(before));
   return failing(now).some((name) => !then.has(name));
 }

@@ -22,7 +22,7 @@ export function validateRuleset(ruleset) {
     if (typeof ruleset?.[key] !== "string" || ruleset[key] === "") fail(`${key} is required`);
   }
   if (!["trial", "active"].includes(ruleset.status)) fail("status must be trial or active");
-  for (const key of ["lowMargin", "closeMargin", "minMarkedShare", "termDays", "listShare", "checkBelow"]) {
+  for (const key of ["lowMargin", "closeMargin", "minMarkedShare", "termDays", "listShare", "checkBelow", "fullPeriodDays"]) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   const { urgency: u } = ruleset.settings;
@@ -30,6 +30,7 @@ export function validateRuleset(ruleset) {
     if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
   for (const key of ["settle", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
+  if (ruleset.settings.fullPeriodDays <= 0) fail("settings.fullPeriodDays must be above 0");
   for (const key of ["sure", "doubt"]) if (u[key] <= 0 || u[key] >= 1) fail(`settings.urgency.${key} must be between 0 and 1`);
   const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
   if (!(share >= 0 && share <= 1)) fail("settings.oneClass.share must be from 0 to 1");
@@ -92,6 +93,9 @@ function applyRule(rule, facts, grade, day) {
  * less as the term goes on, because a class still without a mark then is
  * probably not one that gets graded.
  *
+ * Where marks started over and the ones from before are not known, a mark only
+ * rests on the days since then. It is treated like a mark that early in a term.
+ *
  * The classes are then combined: the result is -ln(chance of passing them all).
  * A worse record never makes a student less urgent, with one exception: a mark
  * low enough to be a mistake counts for less until someone has checked it.
@@ -102,16 +106,15 @@ function applyRule(rule, facts, grade, day) {
 function urgency({ classes, remaining, facts, history }, u) {
   const trusted = classes.filter(({ margin, check }) => margin !== null && !check);
   if (classes.length === 0 || (trusted.length === 0 && history === null)) return null;
-  const gone = 1 - remaining;
   const average = trusted.length === 0 ? history
     : trusted.reduce((sum, { margin }) => sum + margin, 0) / trusted.length;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
   const usual = average + u.history * ((history ?? average) - average) - u.failedClass * failed;
-  const pull = remaining / (1 + gone / u.settle);
   const rate = Math.max(facts.absence_rate.min, 0);
   const strain = Math.sqrt(remaining) * u.absence * Math.max(0, rate - u.absenceFrom);
-  const move = u.floor + u.spread * remaining;
-  const total = classes.reduce((sum, { margin, check, last }) => {
+  const total = classes.reduce((sum, { margin, check, last, gone }) => {
+    const pull = (1 - gone) / (1 + gone / u.settle);
+    const move = u.floor + u.spread * (1 - gone);
     const usualHere = last === null ? usual : usual + u.sameClass * (last - usual);
     const expected = (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain;
     // 1.7 makes this curve match a normal one with `move` as its deviation.

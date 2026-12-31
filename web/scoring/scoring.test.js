@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { evaluate } from "./evaluate.js";
-import { markMargin, neededToPass, readMark } from "./facts.js";
+import { markMargin, neededToPass, readMark, semesterMark } from "./facts.js";
 import { RULESET } from "./rules.js";
 import { scoreAll, validateRuleset } from "./score.js";
 
@@ -202,18 +202,22 @@ test("a worse record never lowers urgency, for any mix of marks, day, absences a
     // Some classes have no mark yet, and some were not taken last semester.
     if (random(4) === 0) marks[random(marks.length)] = null;
     const last = marks.map(() => (random(3) === 0 ? null : random(101)));
-    const record = { marks, last, absent: random(day), gpa: random(2) ? random(40) / 10 : null, failedClasses: random(2) ? random(4) : null };
+    // In half of them marks started over, and for some classes the marks before that are known.
+    const earlier = marks.map(() => (random(2) ? 20 + random(81) : null));
+    const periodDays = random(2) ? 1 + random(day) : null;
+    const record = { marks, earlier, last, absent: random(day), gpa: random(2) ? random(40) / 10 : null, failedClasses: random(2) ? random(4) : null };
     const named = (list) => list.map((mark, k) => course(mark, `Class ${k}`));
-    const score = ({ marks, last, absent, gpa, failedClasses }) => one({
-      courses: named(marks), daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses, courses: named(last) },
-    }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
+    const score = ({ marks, earlier, last, absent, gpa, failedClasses }) => one({
+      courses: named(marks).map((c, k) => (periodDays && earlier[k] !== null ? { ...c, earlier: [earlier[k]] } : c)),
+      daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses, courses: named(last) },
+    }, { ...CONTEXT, schoolDaysElapsed: day, periodDays }, RULESET).score;
     const before = score(record);
     const which = random(marks.length);
     const lower = (list, least) => list.map((mark, k) => (k === which && mark !== null ? least + random(mark - least + 1) : mark));
     for (const worse of [
-      { marks: lower(marks, 20) }, { last: lower(last, 0) }, { absent: record.absent + 1 },
+      { marks: lower(marks, 20) }, { earlier: lower(earlier, 20) }, { last: lower(last, 0) }, { absent: record.absent + 1 },
       record.gpa !== null && { gpa: Math.max(0, record.gpa - 0.5) }, record.failedClasses !== null && { failedClasses: record.failedClasses + 1 },
-    ]) assert.ok(score({ ...record, ...worse }) >= before, JSON.stringify([record, day, worse]));
+    ]) assert.ok(score({ ...record, ...worse }) >= before, JSON.stringify([record, day, periodDays, worse]));
   }
 });
 
@@ -278,6 +282,48 @@ test("a class with no mark yet counts for less as the semester goes on", () => {
   assert.ok(none({ gpa: 1.5 }).score > none({ gpa: 3.5 }).score);
   assert.equal(none({ gpa: 1.5 }).level, "not_enough_data", "history alone is not a sign");
   assert.equal(one({ courses: [], prior: { gpa: 1.5 } }, CONTEXT, RULESET).score, null);
+});
+
+test("where marks start over, finished grading periods count as much as the current one", () => {
+  const soFar = (mark, earlier, periodDays = 20) => semesterMark({ mark, earlier }, { periodDays, passingPercent: 60 }, RULESET.settings);
+  assert.equal(soFar(52, undefined), 52);
+  assert.equal(soFar(52, [null, "Inc"]), 52, "nothing usable from before");
+  assert.equal(soFar(52, [76]), 64);
+  assert.equal(soFar(80, [50, "61%"]), 64, "two finished six-week periods and the current one");
+  assert.equal(soFar(52, [76], 3), 72, "after 3 of 15 days the new marks count for a fifth");
+  assert.equal(soFar(52, [76], null), 64, "in full when nobody said how long it has been");
+  assert.equal(soFar(null, [76], 1), 76);
+  assert.equal(soFar("B", ["F"]), "D+", "letters stay letters");
+  assert.equal(soFar("B", [40]), 63, "a B stands for 85");
+
+  // Day 55 of 90 and 10 days after starting over: 40 in the first quarter, 90 since.
+  const context = { ...CONTEXT, schoolDaysElapsed: 55, periodDays: 10 };
+  const algebra = (mark, ...earlier) => [{ ...course(mark, "Algebra"), earlier }, course(85, "Art"), course(88, "Band")];
+  const result = (courses, over = context) => one({ courses, daysEnrolled: 55 }, over, RULESET);
+  assert.deepEqual(result(algebra(90, 40)).reasons[0].values.courses, [{ name: "Algebra", mark: 60, periods: [40, 90], needed: 78 }]);
+  assert.equal(neededToPass((40 * 45 + 90 * 10) / 55, 60, 55, 90), 78, "every school day counts the same toward what is needed");
+  assert.deepEqual(result(algebra(null, 50)).reasons[0].values.courses, [{ name: "Algebra", mark: 50, periods: [50], needed: 76 }]);
+  assert.deepEqual(result(algebra(null, 50)).missing, [], "no mark yet this quarter is normal");
+  assert.equal(result(algebra("x", 50)).missing[0].reason, "not_usable");
+  assert.equal(result(algebra("F", "D")).reasons[0].values.courses[0].needed, null);
+
+  // A zero in the first days hardly moves the semester, so there is nothing to check yet.
+  assert.deepEqual(result(algebra(0, 80), { ...context, periodDays: 3 }).checkMarks, []);
+  assert.deepEqual(result(algebra(0, 80)).checkMarks, [course(0, "Algebra")]);
+});
+
+test("a mark that started over, with nothing known from before, is treated like an early one", () => {
+  const courses = [course(45, "Algebra"), course(85, "Art"), course(null, "Band")];
+  const at = (day, periodDays, over = {}) => one({ courses, daysEnrolled: day, prior: null, ...over }, { ...CONTEXT, schoolDaysElapsed: day, periodDays }, RULESET);
+  assert.ok(at(55, 10).score < at(55, 40).score && at(55, 40).score < at(55, null).score);
+  assert.equal(at(55, 10).score, at(10, null).score, "as if the semester were 10 days old");
+  assert.equal(at(55, 10).reasons[0].values.courses[0].needed, null, "what is banked from before is not known");
+  // Nothing changes when marks cover the whole semester.
+  for (const periodDays of [undefined, 55, 60, -1, "soon"]) assert.deepEqual(at(55, periodDays), at(55, null));
+  // A class without any mark is only expected to get one if the others are new too.
+  const known = courses.slice(0, 2).map((c) => ({ ...c, earlier: [c.mark] }));
+  const added = (...list) => at(55, 10, { courses: [...list, course(null, "Band")] }).score - at(55, 10, { courses: list }).score;
+  assert.ok(added(...known) < added(...courses.slice(0, 2)));
 });
 
 test("the counselor sets the list length", () => {
@@ -383,6 +429,7 @@ test("a malformed rule set is refused", () => {
     (r) => { r.rules[0].grades = ["9"]; },
     (r) => { delete r.settings; },
     (r) => { delete r.settings.urgency.spread; },
+    (r) => { r.settings.fullPeriodDays = 0; },
     (r) => { r.settings.urgency.settle = 0; },
     (r) => { r.settings.urgency.sure = 1; },
     (r) => { r.rules[0].list = "both"; },

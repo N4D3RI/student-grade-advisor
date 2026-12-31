@@ -3,6 +3,8 @@
 
 import { readMark } from "../scoring/facts.js";
 import { markText } from "./advice.js";
+import { marksIn } from "./periods.js";
+import { lastBefore } from "./records.js";
 
 const POINTS = 5; // percentage points in one class
 const LETTER_STEPS = 2; // for example B to C+
@@ -40,9 +42,10 @@ export function compare(before, now, passingPercent) {
   const notes = [];
   const add = (kind, text) => notes.push({ kind, text });
 
-  for (const { name, mark } of now.courses) {
+  const marksBefore = marksIn(before);
+  for (const { name, mark } of marksIn(now)) {
     if (mark === null) continue;
-    const old = before.courses.find((c) => c.name === name)?.mark ?? null;
+    const old = marksBefore.find((c) => c.name === name)?.mark ?? null;
     const failing = isFailing(mark, passingPercent);
     if (old === null) {
       if (failing) add("newly_failing", `${name} is now failing at ${markText(mark)}`);
@@ -75,13 +78,8 @@ export function compare(before, now, passingPercent) {
 // Compares every student with their most recent earlier records in this term.
 export function allChanges(records, { students, settings }) {
   const { term, recordsDate, passingMark } = settings;
-  const earlier = new Map();
-  const current = new Map();
-  for (const r of records) {
-    if (r.type !== "prediction" || r.term !== term) continue;
-    if (r.recordsDate === recordsDate) current.set(r.studentId, r);
-    else if (r.recordsDate < recordsDate && !(earlier.get(r.studentId)?.recordsDate > r.recordsDate)) earlier.set(r.studentId, r);
-  }
+  const earlier = lastBefore(records, settings);
+  const current = new Map(records.filter((r) => r.type === "prediction" && r.term === term && r.recordsDate === recordsDate).map((r) => [r.studentId, r]));
   const byStudent = new Map();
   let since = null;
   for (const { studentId } of students) {

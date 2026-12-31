@@ -7,6 +7,7 @@ import { backtest, backtestText, verdict } from "../js/backtest.js";
 import { guessMapping, mappingProblems, readTable } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
+import { earlierMarks, marksIn, mayHaveStartedOver, periodDays, restartSince, withRestart } from "../js/periods.js";
 import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
@@ -326,6 +327,81 @@ test("records: last term's records count this term, unless they are old or the f
   log.addOutcome(records, { studentId: "1", term: "Fall", termEnds: "2027-01-22", result: "passed_all", coursesFailed: 0, coursesTaken: null });
   assert.equal(prior(first).failedClasses, 0, "the recorded result settles how many were failed");
   assert.equal(prior(spring("2027-02-01", [",Classes Failed", ",2"])).failedClasses, 2);
+});
+
+// Ten students with five classes, and one record for each student from an earlier file.
+const gradebook = (mark, settings) => ({
+  students: Array.from({ length: 10 }, (_, i) => ({ studentId: `s${i}`, name: `Student ${i}`, gradeLevel: null, daysAbsent: 0, daysEnrolled: null, attendanceRate: null, prior: {}, courses: Array.from({ length: 5 }, (_, k) => ({ name: `Class ${k}`, mark: mark(i, k) })) })),
+  settings: { ...SETTINGS, schoolDays: 50, recordsDate: "2026-11-02", ...settings },
+});
+const steady = (i, k) => 60 + i * 3 + k;
+const addTo = (records, roster) => log.addPredictions(records, log.forThisTerm(roster, records), score(roster));
+
+test("periods: newer records show when grades started over, and small changes do not", () => {
+  const records = [];
+  addTo(records, gradebook(steady, { recordsDate: "2026-10-23", schoolDays: 44 }));
+  const since = (mark, settings) => {
+    const roster = gradebook(mark, settings);
+    return restartSince(log.lastBefore(records, roster.settings), roster);
+  };
+  assert.equal(since((i, k) => steady(i, k) + (k % 2 ? 3 : -3)), null);
+  const jumped = (i, k) => steady(i, k) + (k % 2 ? 9 : -9);
+  assert.equal(since(jumped), "2026-10-28", "somewhere between the two files");
+  assert.equal(since((i, k) => (k < 2 ? null : steady(i, k))), "2026-10-28", "grades that were there are gone");
+  assert.equal(since((i, k) => (k === 0 && i < 4 ? null : steady(i, k))), null, "a few of them can be");
+  assert.equal(since(jumped, { schoolDays: 20 }), null, "early grades jump about anyway");
+  const moved = (i, k) => steady(i, k) + (k % 2 ? 5 : -5);
+  assert.equal(since(moved), "2026-10-28");
+  assert.equal(since(moved, { recordsDate: "2026-12-18", schoolDays: 80 }), null, "in eight weeks they can move that far");
+  assert.equal(since(jumped, { restarts: ["2026-10-26"] }), null, "already known");
+  assert.equal(since((i, k) => (k % 2 ? "A" : "F")), "2026-10-28", "letters too");
+  const few = gradebook(jumped);
+  assert.equal(restartSince(log.lastBefore(records, few.settings), { ...few, students: few.students.slice(0, 5) }), null, "too few to say");
+
+  const blank = (share) => mayHaveStartedOver(gradebook((i, k) => ((i * 5 + k) % 10 < share * 10 ? null : 80)));
+  assert.deepEqual([blank(0), blank(0.2)], [false, true]);
+});
+
+test("periods: a date grades started over can be added, corrected or cleared", () => {
+  assert.deepEqual(withRestart([], "2026-10-05"), ["2026-10-05"]);
+  assert.deepEqual(withRestart(["2026-10-05"], "2026-11-16"), ["2026-10-05", "2026-11-16"], "six weeks later is another one");
+  assert.deepEqual(withRestart(["2026-10-05"], "2026-10-12"), ["2026-10-12"], "a week later corrects it");
+  assert.deepEqual(withRestart(["2026-10-05"], ""), []);
+  const days = (restarts) => periodDays({ recordsDate: "2026-10-09", restarts });
+  assert.deepEqual([days([]), days(undefined), days(["2026-10-05"]), days(["2026-10-09"])], [null, null, 5, 1]);
+});
+
+test("periods: grades from before a restart keep counting, in the list, the changes and the next term", () => {
+  const records = [];
+  const at = (recordsDate, schoolDays, first, restarts = []) => gradebook((i, k) => (k === 0 ? first : steady(i, k)), { recordsDate, schoolDays, restarts });
+  addTo(records, at("2026-09-25", 24, 90));
+  addTo(records, at("2026-10-02", 29, 50));
+  const second = at("2026-11-13", 59, 80, ["2026-10-05"]);
+  addTo(records, second);
+  const third = at("2026-11-20", 64, 40, ["2026-10-05", "2026-11-16"]);
+  assert.deepEqual(earlierMarks(records, third.settings)("s0", "Class 0"), [50, 80], "the last records of each six weeks");
+  assert.deepEqual(earlierMarks(records, third.settings)("s0", "New class"), []);
+  addTo(records, third);
+
+  const { inputs } = log.predictionFor(records, "s0", "Fall");
+  assert.equal(inputs.periodDays, 5);
+  assert.deepEqual(inputs.courses[0], { name: "Class 0", mark: 40, earlier: [50, 80] });
+  assert.equal(marksIn(inputs)[0].mark, 61, "after 5 of 15 days the new grade counts for a third");
+  assert.deepEqual(second.students[0].courses[0], { name: "Class 0", mark: 80 }, "what was read from the file is left as it was");
+
+  // 40 now is failing, but the semester is not. It stood at 65 before.
+  const change = allChanges(records, third).byStudent.get("s0");
+  assert.equal(change, undefined);
+  const { results } = scoreAll(log.forThisTerm(third, records).students.map(forScoring), { ...context(third.settings), periodDays: 5 }, RULESET);
+  assert.match(reasonText(results[0].reasons[0]), /^Close to failing 5 of 5 classes: Class 0 \(61%, from 50% and 80% and 40%\), Class 1/);
+
+  const spring = gradebook(steady, { term: "Spring", recordsDate: "2027-02-01", termEnds: "2027-06-18" });
+  assert.equal(log.forThisTerm(spring, records).students[0].prior.courses[0].mark, 61);
+
+  const saved = log.toWorkFile({ roster: { ...third, issues: [], has: { grades: true, attendance: true } }, records, sample: false, perWeek: 7 });
+  assert.deepEqual(log.fromWorkFile(saved).roster.settings.restarts, ["2026-10-05", "2026-11-16"]);
+  assert.throws(() => log.fromWorkFile(saved.replace('"restarts":["2026-10-05"', '"restarts":[5')), /damaged/);
+  assert.throws(() => log.fromWorkFile(saved.replace('"earlier":[50', '"earlier":[{}')), /damaged/);
 });
 
 test("records: the rules are saved once, and files that repeat them still open", () => {

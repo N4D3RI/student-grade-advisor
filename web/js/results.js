@@ -2,6 +2,7 @@
 // This describes what changed after help. It cannot show that the help was the cause.
 
 import { absencesSince, daysOf, isFailing } from "./changes.js";
+import { marksIn } from "./periods.js";
 import { HELP_KINDS, RESULTS } from "./records.js";
 
 const GIVEN = ["started", "completed"];
@@ -53,8 +54,9 @@ const count = (keys, values) => keys.map((key) => [key, values.filter((v) => v =
 
 // Only classes with a grade both times, so a grade that disappears never looks like a class passed.
 function failing(before, after) {
-  const pairs = before.inputs.courses
-    .map((c) => [c.mark, after.inputs.courses.find((x) => x.name === c.name)?.mark ?? null])
+  const marksAfter = marksIn(after.inputs);
+  const pairs = marksIn(before.inputs)
+    .map((c) => [c.mark, marksAfter.find((x) => x.name === c.name)?.mark ?? null])
     .filter(([a, b]) => a !== null && b !== null);
   return {
     courses: pairs.length,

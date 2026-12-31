@@ -3,6 +3,7 @@
 // The format is described in web/README.md.
 
 import { FileProblem } from "./csv.js";
+import { earlierMarks, marksIn, periodDays, restartsOf } from "./periods.js";
 import { forScoring } from "./roster.js";
 
 export const FORMAT = "student-grade-advisor-work";
@@ -90,14 +91,29 @@ export function lastTermIn(records, { term, recordsDate }) {
   return newest;
 }
 
-// The roster as scoring should see it: with the counselor's answers about very low grades, and
-// with what the work file has from last term, unless the files opened already say it.
+// Each student's last records from before these, in the same term.
+export function lastBefore(records, { term, recordsDate }) {
+  const last = new Map();
+  for (const r of records) {
+    if (r.type !== "prediction" || r.term !== term || r.recordsDate >= recordsDate) continue;
+    if (!(last.get(r.studentId)?.recordsDate > r.recordsDate)) last.set(r.studentId, r);
+  }
+  return last;
+}
+
+// The roster as scoring should see it: with the counselor's answers about very low grades, with
+// grades from before they started over, and with what the work file has from last term, unless
+// the files opened already say it.
 // The roster read from the files is left as it was.
 export function forThisTerm(roster, records) {
   const checks = checksIn(records, roster.settings.term);
   const lastTerm = lastTermIn(records, roster.settings);
-  const checked = (studentId) => (course) =>
-    ({ right: { ...course, confirmed: true }, mistake: { ...course, mark: null } })[checkOf(checks, studentId, course)] ?? course;
+  const earlierOf = earlierMarks(records, roster.settings);
+  const checked = (studentId) => (course) => {
+    const earlier = earlierOf(studentId, course.name);
+    const known = { right: { ...course, confirmed: true }, mistake: { ...course, mark: null } }[checkOf(checks, studentId, course)] ?? course;
+    return earlier.length ? { ...known, earlier } : known;
+  };
   const history = ({ studentId, prior }) => {
     const last = lastTerm.get(studentId);
     if (!last) return prior;
@@ -105,7 +121,7 @@ export function forThisTerm(roster, records) {
     return {
       ...prior,
       failedClasses: prior.failedClasses ?? outcome?.coursesFailed ?? null,
-      courses: prior.courses?.length ? prior.courses : last.inputs.courses.filter((c) => c.mark !== null).map(({ name, mark }) => ({ name, mark })),
+      courses: prior.courses?.length ? prior.courses : marksIn(last.inputs).filter((c) => c.mark !== null),
     };
   };
   return { ...roster, students: roster.students.map((s) => ({ ...s, courses: s.courses.map(checked(s.studentId)), prior: history(s) })) };
@@ -119,12 +135,13 @@ export function addCheck(records, { studentId, term, course, mark, verdict }) {
 // data. Without them, nobody could later count the students the tool missed.
 export function addPredictions(records, roster, scored) {
   const { term, termEnds, recordsDate, schoolDays, passingMark } = roster.settings;
+  const period = periodDays(roster.settings);
   const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
   const { scorer, target, rules, listLength } = scored;
 
   roster.students.forEach((student, i) => {
     const { level, order, flagged, keptPlace, score, risk, attendance, reasons, missing, checkMarks } = scored.results[i];
-    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, passingPercent: passingMark };
+    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
     // The id is built from its contents, so opening the same file again adds nothing.
@@ -219,7 +236,8 @@ export function fromWorkFile(text) {
 
 const text = (...values) => values.every((v) => typeof v === "string");
 const numberOrNull = (...values) => values.every((v) => v === null || Number.isFinite(v));
-const validCourse = (c) => text(c?.name) && (text(c.mark) || numberOrNull(c.mark));
+const validMark = (mark) => text(mark) || numberOrNull(mark);
+const validCourse = (c) => text(c?.name) && validMark(c.mark) && (c.earlier === undefined || (Array.isArray(c.earlier) && c.earlier.every(validMark)));
 const validFacts = (s) =>
   text(s?.studentId) && numberOrNull(s.gradeLevel, s.daysEnrolled, s.daysAbsent, s.attendanceRate) && Array.isArray(s.courses) && s.courses.every(validCourse);
 
@@ -229,6 +247,8 @@ function validRoster(r) {
     text(s?.term, s?.termEnds, s?.recordsDate) &&
     Number.isFinite(s.passingMark) &&
     numberOrNull(s.schoolDays, s.termDays ?? null) &&
+    Array.isArray(restartsOf(s)) &&
+    text(...restartsOf(s)) &&
     typeof r.has?.grades === "boolean" &&
     typeof r.has.attendance === "boolean" &&
     Array.isArray(r.issues) &&
@@ -245,5 +265,5 @@ function validRecord(r) {
   if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken);
   if (r.type === "review") return Object.hasOwn(VERDICTS, r.verdict);
   if (r.type === "check") return validCourse({ name: r.course, mark: r.mark }) && Object.hasOwn(CHECKS, r.verdict);
-  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && numberOrNull(r.inputs.schoolDaysElapsed);
+  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && numberOrNull(r.inputs.schoolDaysElapsed, r.inputs.periodDays ?? null);
 }
