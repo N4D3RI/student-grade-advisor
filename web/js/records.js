@@ -76,12 +76,39 @@ export function checkOf(checks, studentId, { name, mark }) {
   return check?.verdict === "right" || (check?.verdict === "mistake" && check.mark === mark) ? check.verdict : null;
 }
 
-// The roster as scoring should see it. The one read from the files is left as it was.
-export function applyChecks(roster, records) {
+// Each student's newest records from the term before. They have to be from the last 120 days
+// before this term's first records, so that a few grades from its first weeks do not count.
+export function lastTermIn(records, { term, recordsDate }) {
+  const predictions = records.filter((r) => r.type === "prediction");
+  const start = predictions.reduce((first, r) => (r.term === term && r.recordsDate < first ? r.recordsDate : first), recordsDate);
+  const oldest = new Date(Date.parse(`${start}T12:00Z`) - 120 * 864e5).toISOString().slice(0, 10);
+  const newest = new Map();
+  for (const r of predictions) {
+    if (r.term === term || r.recordsDate >= start || r.recordsDate < oldest) continue;
+    if (!(newest.get(r.studentId)?.recordsDate > r.recordsDate)) newest.set(r.studentId, r);
+  }
+  return newest;
+}
+
+// The roster as scoring should see it: with the counselor's answers about very low grades, and
+// with what the work file has from last term, unless the files opened already say it.
+// The roster read from the files is left as it was.
+export function forThisTerm(roster, records) {
   const checks = checksIn(records, roster.settings.term);
-  const apply = (studentId) => (course) =>
+  const lastTerm = lastTermIn(records, roster.settings);
+  const checked = (studentId) => (course) =>
     ({ right: { ...course, confirmed: true }, mistake: { ...course, mark: null } })[checkOf(checks, studentId, course)] ?? course;
-  return { ...roster, students: roster.students.map((s) => ({ ...s, courses: s.courses.map(apply(s.studentId)) })) };
+  const history = ({ studentId, prior }) => {
+    const last = lastTerm.get(studentId);
+    if (!last) return prior;
+    const outcome = outcomeFor(records, studentId, last.term);
+    return {
+      ...prior,
+      failedClasses: prior.failedClasses ?? outcome?.coursesFailed ?? null,
+      courses: prior.courses?.length ? prior.courses : last.inputs.courses.filter((c) => c.mark !== null).map(({ name, mark }) => ({ name, mark })),
+    };
+  };
+  return { ...roster, students: roster.students.map((s) => ({ ...s, courses: s.courses.map(checked(s.studentId)), prior: history(s) })) };
 }
 
 export function addCheck(records, { studentId, term, course, mark, verdict }) {

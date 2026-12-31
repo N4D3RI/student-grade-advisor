@@ -118,6 +118,21 @@ test("roster: last year's GPA and failed classes are read when given, and never 
   assert.ok(results[0].score < results[1].score && results[1].score < results[2].score);
 });
 
+test("roster: last semester's grades can be a column, or a file of their own", () => {
+  const r = read("ID,Course,Score,Last Semester Grade\n1,Art,80,55\n1,Math,W,F\n1,Band,,\n2,Art,90,abc");
+  const course = (name, mark) => ({ name, mark });
+  assert.deepEqual(r.students.map((s) => s.prior.courses), [[course("Art", 55), course("Math", "F")], []]);
+  assert.deepEqual(r.students[0].courses, [course("Art", 80), course("Band", null)]);
+  assert.equal(r.issues.length, 1);
+
+  const table = readTable("last.csv", "ID,Course,Final Grade\n1,Art,55\n1,Civics,70");
+  Object.assign(table.mapping, { lastGrade: table.mapping.grade, grade: -1 });
+  assert.deepEqual(mappingProblems([table], SETTINGS), []);
+  const both = buildRoster([readTable("now.csv", "ID,Course,Score\n1,Art,80"), table], SETTINGS).students[0];
+  assert.deepEqual([both.courses, both.prior.courses], [[course("Art", 80)], [course("Art", 55), course("Civics", 70)]]);
+  assert.deepEqual(score(r).results[0].reasons.map(reasonText), ["Was failing 2 classes in last semester's records: Math (F), Art (55%)"]);
+});
+
 test("roster: a very long file can be read", () => {
   const rows = Array.from({ length: 200000 }, (_, i) => `${i % 25000},C${i % 8},${50 + (i % 50)},0,60`);
   assert.equal(read(`ID,Course,Score,Days Absent,Days Enrolled\n${rows.join("\n")}`).students.length, 25000);
@@ -159,7 +174,7 @@ test("checks: right counts in full, a mistake is left out until the grade change
   const records = [];
   const file = (mark, date = "2026-12-01") => read(`ID,Course,Score,Days Absent,Days Enrolled\n1,Art,${mark},0,45\n1,Math,85,0,45\n1,Music,90,0,45\n1,PE,95,0,45`, { ...SETTINGS, recordsDate: date });
   const roster = file(0);
-  const now = (r = roster) => score(log.applyChecks(r, records)).results[0];
+  const now = (r = roster) => score(log.forThisTerm(r, records)).results[0];
   const answer = (verdict) => log.addCheck(records, { studentId: "1", term: "Fall", course: "Art", mark: 0, verdict });
   const before = now();
   assert.equal(before.checkMarks.length, 1);
@@ -182,7 +197,7 @@ test("checks: right counts in full, a mistake is left out until the grade change
 
   // The stored prediction holds what was scored, and the file opens again.
   answer("mistake");
-  const checked = log.applyChecks(roster, records);
+  const checked = log.forThisTerm(roster, records);
   log.addPredictions(records, checked, score(checked));
   assert.equal(records.at(-1).inputs.courses[0].mark, null);
   const saved = log.toWorkFile({ roster, records, sample: false, perWeek: 10 });
@@ -264,6 +279,33 @@ test("records: a work file survives saving and opening, and damaged ones are ref
   assert.throws(() => log.fromWorkFile(saved.replace('"rules":0', '"rules":7')), /damaged/);
   assert.throws(() => log.fromWorkFile(saved.replace('"talked"', '"constructor"')), /damaged/);
   assert.throws(() => log.fromWorkFile(saved.replace('"name":"Ana"', '"name":{}')), /damaged/);
+});
+
+test("records: last term's records count this term, unless they are old or the file has them", () => {
+  const csv = (mark, extra = ["", ""]) => `ID,Course,Score${extra[0]}\n1,Algebra 1A,${mark}${extra[1]}\n1,Art,90${extra[1]}`;
+  const spring = (recordsDate, extra) => read(csv(70, extra).replace("1A", "1B"), { ...SETTINGS, term: "Spring", termEnds: "2027-06-18", recordsDate });
+  const records = [];
+  const open = (roster) => log.addPredictions(records, log.forThisTerm(roster, records), score(roster));
+  const prior = (roster) => log.forThisTerm(roster, records).students[0].prior;
+  const course = (name, mark) => ({ name, mark });
+
+  open(read(csv(80), { ...SETTINGS, recordsDate: "2026-09-14" }));
+  assert.deepEqual(prior(spring("2027-02-01")).courses, [], "grades from its first weeks say too little");
+  open(read(csv(50), { ...SETTINGS, recordsDate: "2027-01-15" }));
+  assert.deepEqual(prior(read(csv(50), SETTINGS)).courses, [], "never from the same term");
+  const first = spring("2027-02-01");
+  assert.deepEqual(prior(first), { gpa: null, attendanceRate: null, failedClasses: null, courses: [course("Algebra 1A", 50), course("Art", 90)] });
+  assert.deepEqual(first.students[0].prior.courses, [], "what was read from the file is left as it was");
+  const { results } = score(log.forThisTerm(first, records));
+  assert.ok(results[0].score > score(first).results[0].score);
+  assert.deepEqual(results[0].reasons.map(reasonText), ["Was failing 1 class in last semester's records: Algebra 1A (50%)"]);
+
+  open(first);
+  assert.equal(prior(spring("2027-06-07")).courses.length, 2, "and for the whole term");
+  assert.deepEqual(prior(spring("2027-02-01", [",Last Semester Grade", ",65"])).courses, [course("Algebra 1B", 65), course("Art", 65)]);
+  log.addOutcome(records, { studentId: "1", term: "Fall", termEnds: "2027-01-22", result: "passed_all", coursesFailed: 0, coursesTaken: null });
+  assert.equal(prior(first).failedClasses, 0, "the recorded result settles how many were failed");
+  assert.equal(prior(spring("2027-02-01", [",Classes Failed", ",2"])).failedClasses, 2);
 });
 
 test("records: the rules are saved once, and files that repeat them still open", () => {

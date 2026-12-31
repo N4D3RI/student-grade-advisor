@@ -15,6 +15,8 @@ const PRIOR = {
   failedClasses: ["number of failed classes", (n) => Number.isInteger(n) && n >= 0 && n <= 20],
 };
 
+const courseName = (row, get) => get(row, "course") || "Overall grade";
+
 function number(text) {
   const t = text.replace(/\s*%$/, "").replace(/^(-?\d+),(\d+)$/, "$1.$2");
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null;
@@ -22,7 +24,7 @@ function number(text) {
 
 // Each student has the shape the scoring module takes, plus a name that scoring never sees:
 // { studentId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
-//   courses: [{ name, mark }], prior: { gpa, attendanceRate, failedClasses } }
+//   courses: [{ name, mark }], prior: { gpa, attendanceRate, failedClasses, courses } }
 // A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0.
 export function buildRoster(tables, settings) {
   const students = new Map();
@@ -53,7 +55,7 @@ export function buildRoster(tables, settings) {
       }
       let s = students.get(id);
       if (!s) {
-        s = { studentId: id, name: "", gradeLevel: null, daysEnrolled: null, daysAbsent: null, attendanceRate: null, courses: [], prior: { gpa: null, attendanceRate: null, failedClasses: null } };
+        s = { studentId: id, name: "", gradeLevel: null, daysEnrolled: null, daysAbsent: null, attendanceRate: null, courses: [], prior: { gpa: null, attendanceRate: null, failedClasses: null, courses: [] } };
         students.set(id, s);
       }
 
@@ -65,22 +67,34 @@ export function buildRoster(tables, settings) {
       if (level && Number.isInteger(year) && year >= 1 && year <= 12) s.gradeLevel ??= year;
       else if (level) report(row, `grade level "${level}" could not be read.`);
 
+      if (m.lastGrade >= 0) readLastGrade(row, s, get, report);
       if (m.grade >= 0) readGrade(row, s, get, report);
       readAttendance(row, s, get, report, rateScale);
       for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
     }
   }
 
+  // A number from 0 to 120, a letter, or null when there is no grade or it cannot be read.
+  function readMark(row, key, get, report) {
+    const text = get(row, key).toUpperCase();
+    const mark = number(text);
+    if (mark === null && LETTERS.test(text)) return text;
+    if (mark !== null && mark >= 0 && mark <= 120) return mark;
+    if (!NO_GRADE.has(text)) report(row, `class grade "${get(row, key)}" could not be read.`);
+    return null;
+  }
+
+  function readLastGrade(row, s, get, report) {
+    if (NOT_GRADED.has(get(row, "lastGrade").toUpperCase())) return;
+    const name = courseName(row, get);
+    const mark = readMark(row, "lastGrade", get, report);
+    if (mark !== null && !s.prior.courses.some((c) => c.name === name)) s.prior.courses.push({ name, mark });
+  }
+
   function readGrade(row, s, get, report) {
-    const text = get(row, "grade").toUpperCase();
-    if (NOT_GRADED.has(text)) return;
-    const name = get(row, "course") || "Overall grade";
-    let mark = number(text);
-    if (mark === null && LETTERS.test(text)) mark = text;
-    else if (mark === null ? !NO_GRADE.has(text) : mark < 0 || mark > 120) {
-      report(row, `class grade "${get(row, "grade")}" could not be read.`);
-      mark = null;
-    }
+    if (NOT_GRADED.has(get(row, "grade").toUpperCase())) return;
+    const name = courseName(row, get);
+    const mark = readMark(row, "grade", get, report);
     if (mark !== null) has.grades = true;
     const before = s.courses.find((c) => c.name === name);
     if (!before) s.courses.push({ name, mark });

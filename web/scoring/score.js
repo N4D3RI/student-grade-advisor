@@ -26,7 +26,7 @@ export function validateRuleset(ruleset) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   const { urgency: u } = ruleset.settings;
-  for (const key of ["settle", "gpa", "failedClass", "failedClassMax", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
+  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
     if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
   for (const key of ["settle", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
@@ -82,33 +82,41 @@ function applyRule(rule, facts, grade, day) {
  *
  * Each mark is first moved to where it is likely to end. Early in a term a mark
  * rests on little work, so it is pulled toward the student's usual level: the
- * average of their other marks, last year's GPA when known, and the classes
- * they failed last semester. Absences take a little off, gradually. All of
- * this fades as the term runs out. What is left is compared with how far marks
- * still tend to move, which gives a chance of failing that class.
+ * average of their other marks, last year's GPA or last semester's marks, and
+ * the classes they failed last semester. For a class they also had last
+ * semester, its own mark then counts for half. Absences take a little off,
+ * gradually. All of this fades as the term runs out. What is left is compared
+ * with how far marks still tend to move, which gives a chance of failing.
+ *
+ * A class with no mark yet is taken to stand at the usual level. It counts for
+ * less as the term goes on, because a class still without a mark then is
+ * probably not one that gets graded.
  *
  * The classes are then combined: the result is -ln(chance of passing them all).
  * A worse record never makes a student less urgent, with one exception: a mark
  * low enough to be a mistake counts for less until someone has checked it.
  *
- * It is for putting students in order. It is not a tested probability.
+ * It is for putting students in order. It is not a tested probability. It is
+ * null when there is neither a mark nor any history to go on.
  */
-function urgency({ marks, remaining, facts, gpaMargin }, u) {
+function urgency({ classes, remaining, facts, history }, u) {
+  const trusted = classes.filter(({ margin, check }) => margin !== null && !check);
+  if (classes.length === 0 || (trusted.length === 0 && history === null)) return null;
   const gone = 1 - remaining;
-  // Never empty: a mark is only doubted when most of the others pass.
-  const trusted = marks.filter(({ check }) => !check);
-  const average = trusted.reduce((sum, { margin }) => sum + margin, 0) / trusted.length;
+  const average = trusted.length === 0 ? history
+    : trusted.reduce((sum, { margin }) => sum + margin, 0) / trusted.length;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
-  const usual = average + (gpaMargin === null ? 0 : u.gpa * (gpaMargin - average)) - u.failedClass * failed;
+  const usual = average + u.history * ((history ?? average) - average) - u.failedClass * failed;
   const pull = remaining / (1 + gone / u.settle);
   const rate = Math.max(facts.absence_rate.min, 0);
   const strain = Math.sqrt(remaining) * u.absence * Math.max(0, rate - u.absenceFrom);
   const move = u.floor + u.spread * remaining;
-  const total = marks.reduce((sum, { margin, check }) => {
-    const expected = margin + pull * (usual - margin) - strain;
+  const total = classes.reduce((sum, { margin, check, last }) => {
+    const usualHere = last === null ? usual : usual + u.sameClass * (last - usual);
+    const expected = (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain;
     // 1.7 makes this curve match a normal one with `move` as its deviation.
     const chance = (check ? u.doubt : u.sure) / (1 + Math.exp((1.7 * expected) / move));
-    return sum - Math.log(1 - chance);
+    return sum - (margin === null ? pull : 1) * Math.log(1 - chance);
   }, 0);
   return Number(total.toFixed(4));
 }
@@ -161,7 +169,7 @@ function scoreOne(student, context, ruleset) {
       order: null,
       flagged: false,
       keptPlace: false,
-      score: read.marks.length === 0 ? null : urgency(read, ruleset.settings.urgency),
+      score: urgency(read, ruleset.settings.urgency),
       // Not a probability until a version has been tested on real outcomes.
       risk: null,
       attendance: { level: levelOf(absences), order: null, flagged: false },
