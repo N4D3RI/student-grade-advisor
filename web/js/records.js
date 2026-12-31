@@ -61,10 +61,10 @@ function helpAlreadyActive(records, studentId, term) {
 export function addPredictions(records, roster, scored) {
   const { term, termEnds, recordsDate, schoolDays, passingMark } = roster.settings;
   const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
-  const { scorer, target, rules } = scored;
+  const { scorer, target, rules, listLength } = scored;
 
   roster.students.forEach((student, i) => {
-    const { level, order, flagged, score, risk, reasons, missing } = scored.results[i];
+    const { level, order, flagged, score, risk, attendance, reasons, missing } = scored.results[i];
     const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
@@ -90,15 +90,17 @@ export function addPredictions(records, roster, scored) {
       target,
       outcomeDue: termEnds || null,
       rules,
+      // How long the list was when `flagged` was decided.
+      listLength,
       inputs,
-      output: { level, order, flagged, score, risk, reasons: reasons.map((r) => r.code), missing },
-      // Flagged students are on screen as soon as the list opens. For the rest, see markShown.
-      shownOn: flagged ? now() : null,
+      output: { level, order, flagged, score, risk, attendance, reasons: reasons.map((r) => r.code), missing },
+      shownOn: null, // see markShown
       helpAlreadyActive: helpAlreadyActive(records, student.studentId, term),
     });
   });
 }
 
+// Filled in when the student is first put on the weekly list or opened.
 export function markShown(prediction) {
   if (prediction) prediction.shownOn ??= now();
 }

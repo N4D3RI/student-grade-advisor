@@ -21,6 +21,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * Grades: percentages, or letters from A to F. A 4 point scale is refused, not guessed.
 * Attendance: days absent with days enrolled, or an attendance percentage.
 * Anything unreadable is treated as unknown and listed for the counselor. It never becomes a zero.
+* Attendance has to cover this semester only, not the whole year.
 * Excel workbooks, daily attendance rows and one column per class are not read yet.
 
 ## Privacy
@@ -51,7 +52,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 
 ## The work file
 
-JSON with `format`, `formatVersion`, `perWeek`, `roster` and `records`. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student who was not flagged is first put on the weekly list or opened.
+JSON with `format`, `formatVersion`, `perWeek`, `roster` and `records`. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first put on the weekly list or opened.
 
 | Type | What it holds |
 | --- | --- |

@@ -1,11 +1,11 @@
 // The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
-import { absenceText, markText, missingText, nextStep, reasonText } from "./advice.js";
+import { absenceText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { CHANGES, allChanges } from "./changes.js";
 import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
-import { inOrder, weekStart, weeklyPlan } from "./plan.js";
+import { byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring } from "./roster.js";
@@ -13,12 +13,17 @@ import { sampleFiles } from "./sample.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
-const LEVELS = [
-  ["strong_signs", "Check in first"],
-  ["some_signs", "Keep an eye on"],
-  ["not_enough_data", "Not enough information"],
-  ["no_signs", "No signs in these records"],
-];
+const GROUPS = {
+  grades: "Signs in their grades",
+  attendance: "Missing school",
+  unknown: "Not enough information",
+  none: "No signs in these records",
+};
+function groupOf(result) {
+  if (result.order !== null) return "grades";
+  if (result.attendance.order !== null) return "attendance";
+  return result.level === "not_enough_data" ? "unknown" : "none";
+}
 const LARGEST_FILE = 20 * 1024 * 1024;
 
 const start = () => ({ roster: null, records: [], results: new Map(), changes: null, scorer: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
@@ -173,7 +178,7 @@ function check(texts, sample) {
 
 function score() {
   const { students, settings } = state.roster;
-  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark };
+  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: null, listLength: state.perWeek };
   const scored = scoreAll(students.map(forScoring), context, RULESET);
   state.scorer = scored.scorer;
   state.results = new Map(scored.results.map((r) => [r.studentId, r]));
@@ -190,7 +195,7 @@ function addSampleHistory(settings) {
   const earlier = { ...settings, recordsDate: today(21), schoolDays: null };
   state.roster = buildRoster(sampleFiles({ earlier: true }).map((f) => readTable(f.name, f.text)), earlier);
   log.addPredictions(state.records, state.roster, score());
-  const flagged = state.roster.students.map((student) => ({ student, result: state.results.get(student.studentId) })).filter((e) => e.result.flagged).sort(inOrder);
+  const flagged = state.roster.students.map((student) => ({ student, result: state.results.get(student.studentId) })).filter((e) => e.result.order !== null).sort(inOrder);
   const kinds = ["talked", "family", "teacher", "tutoring"];
   flagged.slice(0, 8).forEach(({ student }, i) =>
     log.addHelp(state.records, { studentId: student.studentId, term: settings.term, startedOn: today(18 - i), kind: kinds[i % 4], status: "completed", note: "" }),
@@ -281,7 +286,7 @@ function checkPage() {
   });
 
   const input = (key, props) => h("input", { value: settings[key] ?? "", ...props, oninput: (e) => (settings[key] = props.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value.trim()) });
-  const days = field("School days so far", input("schoolDays", { type: "number", min: 1, max: 366 }));
+  const days = field("School days so far this semester", input("schoolDays", { type: "number", min: 1, max: 366 }));
   days.hidden = !needsSchoolDays(tables);
 
   const confirm = () => {
@@ -372,7 +377,11 @@ function fileNotices() {
 function weekPage() {
   const { settings } = state.roster;
   const all = entries();
-  const plan = weeklyPlan(all, state.records, { recordsDate: settings.recordsDate, perWeek: state.perWeek, today: today() });
+  const week = { recordsDate: settings.recordsDate, perWeek: state.perWeek, today: today() };
+  const plan = weeklyPlan(all, state.records, week);
+  // Missing school is ranked separately. Anyone already above is not listed twice.
+  const above = new Set(plan.chosen.map((e) => e.student));
+  const absent = weeklyPlan(all.filter((e) => !above.has(e.student)), state.records, { ...week, rank: byAttendance }).chosen;
   for (const { student } of plan.chosen) log.markShown(log.predictionFor(state.records, student.studentId, settings.term));
   const seen = plan.chosen.filter((e) => e.seenOn).length;
   const left = plan.chosen.length - seen;
@@ -395,8 +404,8 @@ function weekPage() {
 
   const rest = [
     plan.tied > 0 && `${plural(plan.tied, "more student")} ${plan.tied === 1 ? "ranks" : "rank"} the same as the last one here. Names decided the cut.`,
-    plan.waiting > 0 && `${plural(plan.waiting, "flagged student")} ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
-    plan.seenEarlier > 0 && `${plural(plan.seenEarlier, "flagged student")} you saw in an earlier week will come back if newer records still show warning signs.`,
+    plan.waiting > 0 && `${plural(plan.waiting, "other student")} with signs in their grades ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
+    plan.seenEarlier > 0 && `${plural(plan.seenEarlier, "student")} you saw in an earlier week will come back if newer records still show warning signs.`,
     unknown > 0 && `${plural(unknown, "student")} ${unknown === 1 ? "has" : "have"} too little information to judge.`,
   ].filter(Boolean);
 
@@ -413,6 +422,7 @@ function weekPage() {
     ...fileNotices(),
     h("div", { className: "fields" }, field("Students I can see in a week", perWeek)),
     plan.chosen.length > 0 && h("ul", { className: "students" }, plan.chosen.map((e) => studentRow(e))),
+    absent.length > 0 && h("details", { className: "group" }, h("summary", {}, h("h3", {}, "Also missing the most school", h("span", { className: "count" }, ` ${absent.length}`))), h("ul", { className: "students" }, absent.map((e) => studentRow(e)))),
     h("div", { className: "after" }, rest.map((t) => h("p", { className: "small soft" }, t)), button("See all students", () => show({ page: "list" }), "link")),
     h("h2", {}, since ? `What changed since ${niceDate(since)}` : "What changed"),
     !since && h("p", { className: "soft" }, "Open newer records later this semester to see who is newly failing, slipping or recovering."),
@@ -475,10 +485,10 @@ function listPage() {
       .filter(({ student: s }) => (!state.gradeLevel || s.gradeLevel === Number(state.gradeLevel)) && words.every((w) => `${s.name} ${s.studentId}`.toLowerCase().includes(w)))
       .sort(inOrder);
     groups.replaceChildren(
-      ...LEVELS.map(([level, title]) => {
-        const members = shown.filter((x) => x.result.level === level);
+      ...Object.entries(GROUPS).map(([group, title]) => {
+        const members = shown.filter((x) => groupOf(x.result) === group);
         if (!members.length) return "";
-        const open = level === "strong_signs" || level === "some_signs" || words.length > 0;
+        const open = group === "grades" || words.length > 0;
         return h("details", { className: "group", open }, h("summary", {}, h("h2", {}, title, h("span", { className: "count" }, ` ${members.length}`))), h("ul", { className: "students" }, members.map((e) => studentRow(e))));
       }),
       shown.length ? "" : h("p", { className: "soft" }, "No students match."),
@@ -486,7 +496,7 @@ function listPage() {
   };
 
   draw();
-  const first = [...state.results.values()].some((r) => r.flagged);
+  const first = [...state.results.values()].some((r) => r.reasons.length);
   return [
     h("h1", {}, first ? `All ${plural(students.length, "student")}` : "No one stands out in these records"),
     h("p", { className: "soft" }, `A grade below ${settings.passingMark}% counts as failing.`),
@@ -512,9 +522,10 @@ function studentPage(index) {
   log.markShown(prediction);
 
   const review = prediction && log.reviewFor(state.records, prediction.id)?.verdict;
-  const verdicts = result.flagged ? ["agree", "already_known", "not_a_concern"] : ["agree", "missed_student"];
+  const verdicts = result.reasons.length ? ["agree", "already_known", "not_a_concern"] : ["agree", "missed_student"];
   const help = log.helpFor(state.records, studentId);
   const change = state.changes.byStudent.get(studentId);
+  const needed = neededToPass(result);
   const outcome = log.outcomeFor(state.records, studentId, term);
 
   const kind = select({ onchange: () => (statusField.hidden = kind.value === "none") }, Object.entries(log.HELP_KINDS));
@@ -547,7 +558,7 @@ function studentPage(index) {
   return [
     button("Back", () => history.back(), "link"),
     h("h1", {}, student.name),
-    h("p", { className: "soft" }, [student.gradeLevel && `Grade ${student.gradeLevel}`, `ID ${studentId}`, LEVELS.find(([l]) => l === result.level)[1]].filter(Boolean).join(", ")),
+    h("p", { className: "soft" }, [student.gradeLevel && `Grade ${student.gradeLevel}`, `ID ${studentId}`, GROUPS[groupOf(result)]].filter(Boolean).join(", ")),
     trialNotice(),
     h("h2", {}, "Why"),
     result.reasons.length
@@ -556,6 +567,9 @@ function studentPage(index) {
     missingText(result) && h("p", { className: "soft" }, `No usable ${missingText(result)} in these records.`),
     change && h("h2", {}, `${CHANGES[change.kind]} since ${niceDate(change.since)}`),
     change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
+    needed.length > 0 && h("h2", {}, "What it takes to pass"),
+    needed.length > 0 && h("ul", {}, needed.map((n) => h("li", {}, n))),
+    needed.length > 0 && h("p", { className: "small soft" }, "A rough estimate. It assumes graded work is spread evenly over a 90-day semester."),
     h("h2", {}, "Suggested next step"),
     h("p", { className: "step" }, nextStep(result)),
     h("h2", {}, "Help given"),

@@ -67,8 +67,9 @@ export function compare(before, now, passingPercent) {
   }
 
   // With mixed news the worst comes first, and every note is still shown.
-  const kind = Object.keys(CHANGES).find((k) => notes.some((n) => n.kind === k));
-  return kind ? { kind, notes: notes.map((n) => n.text) } : null;
+  const worstFirst = Object.keys(CHANGES);
+  notes.sort((a, b) => worstFirst.indexOf(a.kind) - worstFirst.indexOf(b.kind));
+  return notes.length ? { kind: notes[0].kind, notes: notes.map((n) => n.text) } : null;
 }
 
 // Compares every student with their most recent earlier records in this term.

@@ -14,7 +14,7 @@ function number(text) {
 
 // Each student has the shape the scoring module takes, plus a name that scoring never sees:
 // { studentId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
-//   courses: [{ name, mark }], prior: { gpa, attendanceRate } }
+//   courses: [{ name, mark }], prior: { gpa, attendanceRate, failedClasses } }
 // A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0.
 export function buildRoster(tables, settings) {
   const students = new Map();
@@ -41,7 +41,7 @@ export function buildRoster(tables, settings) {
       }
       let s = students.get(id);
       if (!s) {
-        s = { studentId: id, name: "", gradeLevel: null, daysEnrolled: null, daysAbsent: null, attendanceRate: null, courses: [], prior: { gpa: null, attendanceRate: null } };
+        s = { studentId: id, name: "", gradeLevel: null, daysEnrolled: null, daysAbsent: null, attendanceRate: null, courses: [], prior: { gpa: null, attendanceRate: null, failedClasses: null } };
         students.set(id, s);
       }
 

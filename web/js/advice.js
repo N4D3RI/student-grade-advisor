@@ -15,11 +15,25 @@ const WORDING = {
   failing_courses: (v) => `Failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
+  failed_last_term: (v) => `Failed ${classes(v.failedClasses)} last semester`,
   low_start: (v) => `Last year: ${v.gpa} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
 };
 
 export const reasonText = (reason) =>
   Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values) : "Another warning sign in these records";
+
+// One line for each class that is failing or close to it. Scoring assumes work is spread
+// evenly over the semester, so these are rough.
+export function neededToPass(result) {
+  const courses = result.reasons.flatMap((r) => r.values.courses ?? []);
+  return courses
+    .filter((c) => Number.isFinite(c.needed))
+    .map((c) =>
+      c.needed > 100
+        ? `${c.name}: likely out of reach on the remaining work alone. Ask the teacher about make-up work or other options.`
+        : `${c.name}: about ${c.needed}% on the remaining work`,
+    );
+}
 
 // For example "attendance or a grade in Art".
 export function missingText(result) {
@@ -46,7 +60,7 @@ export function nextStep(result) {
   if (codes.has("close_to_failing")) {
     return "Ask the teacher what would move the grade up, and check in with the student before the next grades are posted.";
   }
-  if (result.flagged) return "Look through the records below and check in with the student.";
+  if (result.reasons.length) return "Look through the records below and check in with the student.";
   if (result.level === "not_enough_data") {
     return `Find out why there is no usable ${missingText(result)} for this student. New or transferring students are often missing from exports.`;
   }

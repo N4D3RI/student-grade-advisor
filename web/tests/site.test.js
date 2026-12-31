@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { missingText, nextStep, reasonText } from "../js/advice.js";
+import { missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
 import { guessMapping, mappingProblems, readTable } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
-import { inOrder, weekStart, weeklyPlan } from "../js/plan.js";
+import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
 import { buildRoster, forScoring } from "../js/roster.js";
@@ -91,8 +91,25 @@ test("scoring: files become levels, plain reasons and a next step", () => {
 });
 
 test("scoring: every reason the rule set can give has its own wording", () => {
-  const values = { courses: [], graded: 1, rate: 0.1, daysAbsent: 1, daysEnrolled: 10, gpa: 1.5, attendanceRate: 0.9 };
+  const values = { courses: [], graded: 1, failedClasses: 1, rate: 0.1, daysAbsent: 1, daysEnrolled: 10, gpa: 1.5, attendanceRate: 0.9 };
   for (const { code } of RULESET.rules) assert.doesNotMatch(reasonText({ code, values }), /Another warning/, code);
+});
+
+test("scoring: what it takes to pass is shown as an estimate, or as out of reach", () => {
+  const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,58,0,45\n2,Art,10,0,80\n3,Art,F,0,45\n4,Art,95,0,45"));
+  // Day 80 of 90: (60 * 90 - 58 * 80) / 10 = 76.
+  assert.equal(neededToPass(results[0])[0], "Art: about 76% on the remaining work");
+  assert.match(neededToPass(results[1])[0], /out of reach/);
+  assert.deepEqual([results[2], results[3]].map(neededToPass), [[], []]);
+});
+
+test("week: missing school is its own list", () => {
+  const roster = read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,40,0,60\n2,Art,90,12,60\n3,Art,90,6,60");
+  const { results } = score(roster);
+  const all = roster.students.map((student, i) => ({ student, result: results[i] }));
+  const ids = (rank) => weeklyPlan(all, [], { recordsDate: "2026-12-01", perWeek: 5, today: "2026-12-02", rank }).chosen.map((e) => e.student.studentId);
+  assert.deepEqual(ids(byGrades), ["1"]);
+  assert.deepEqual(ids(byAttendance), ["2", "3"]);
 });
 
 test("scoring: missing grades are named", () => {
@@ -196,7 +213,8 @@ test("changes: newly failing, slipping, recovering, or nothing", () => {
   assert.equal(kind(facts({}, 8, 40), facts({}, 8, 50)), "recovering");
   const mixed = compare(facts({ Art: 55, Math: 70 }), facts({ Art: 65, Math: 50 }), 60);
   assert.equal(mixed.kind, "newly_failing");
-  assert.equal(mixed.notes.length, 2);
+  assert.match(mixed.notes[0], /^Math went/);
+  assert.match(mixed.notes[1], /^Art is passing again/);
 });
 
 const HEAD = "ID,Name,Course,Score,Days Absent,Days Enrolled\n";
@@ -223,7 +241,7 @@ test("week: starts on Monday, across a new year", () => {
 });
 
 test("week: keeps the scoring order, the size asked for, and gives others a turn", () => {
-  const entry = (studentId, order) => ({ student: { studentId, name: studentId }, result: { flagged: order !== null, order } });
+  const entry = (studentId, order) => ({ student: { studentId, name: studentId }, result: { order, attendance: { order: null } } });
   const all = [entry("e", null), entry("c", 2), entry("a", 1), entry("d", 2), entry("b", 2)];
   const help = (studentId, startedOn, status = "completed", kind = "talked") => ({ type: "help", studentId, startedOn, status, kind });
   const plan = (records, more) => weeklyPlan(all, records, { recordsDate: "2026-12-07", perWeek: 2, today: "2026-12-17", ...more });
