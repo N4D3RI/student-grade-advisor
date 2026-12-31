@@ -45,6 +45,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 | `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
 | `js/changes.js` | Compare with earlier records: newly failing, slipping, recovering |
 | `js/results.js` | F grades and absences before and after help |
+| `js/backtest.js` | How the list would have done on a semester that is over |
 | `js/advice.js` | Put reasons into words and suggest a next step |
 | `js/records.js` | Keep predictions, feedback, help and results |
 | `js/app.js` | The pages |
@@ -55,6 +56,12 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * **This week** takes the scoring order as it is (which keeps 3 of every 10 places for students failing just one class) and shows as many students as the counselor asks for. A student seen in an earlier week steps aside so the next one gets a turn, and comes back if newer records still show warning signs.
 * **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
 * **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
+
+## Testing it on a past semester
+
+"Test a past semester" on the first page takes grades from partway through a semester (with attendance and GPA if there are any) and the final grades. It works out the list from the first set only, then counts how many of the students on it went on to fail a class. Beside it is the list a counselor could make without this tool: students failing the most classes first, then the lowest grade. The page says one list did better only when the difference is larger than chance would explain.
+
+Nothing is saved or sent. "Copy totals" gives counts with no names or IDs, leaves out groups under 10 students, and is not offered for fewer than 30. Those totals are what this project lacks most, because the scoring has not been tested on a US school. `js/backtest.js` does the counting.
 
 ## The work file
 
