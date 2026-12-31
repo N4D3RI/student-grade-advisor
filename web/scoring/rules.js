@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "5",
+  version: "6",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -53,7 +53,12 @@ export const RULESET = {
       // measured 0.36 at midterm in China, but only 0.12 to 0.15 after a third
       // in Portugal and at a British university.
       settle: 0.3,
-      gpa: 0.4, // share of the usual level that comes from last year's GPA
+      history: 0.4, // share of the usual level from last year's GPA, or else last semester's marks
+      // For a class the student also had last semester, the share of its usual
+      // level that comes from its own mark then. In the Chinese records a class
+      // moved toward that mark by 0.30 of the distance after a spring midterm,
+      // and toward the student's other classes and GPA by 0.14 together.
+      sameClass: 0.5,
       failedClass: 5, // off the usual level for each class failed last semester
       failedClassMax: 2, // and no more than this many are counted
       absence: 10, // off every mark if all days were missed, less as the term ends
@@ -67,7 +72,8 @@ export const RULESET = {
       sure: 0.98,
       // Guess: nor is a mark that should be checked first. In the Chinese
       // records only about one in eight midterm zeros ended in a failed class.
-      doubt: 0.6,
+      // In a US gradebook a very low mark is more likely to be real.
+      doubt: 0.4,
     },
   },
   rules: [

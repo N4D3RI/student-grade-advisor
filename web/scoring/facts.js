@@ -152,6 +152,27 @@ function readAttendance(student, context, missing) {
   return { days: UNKNOWN, rate: UNKNOWN, values: null };
 }
 
+/** One class can be "Algebra 1A" in the fall and "ALGEBRA 1B" or "Algebra 1 S2" in the spring. */
+const sameClass = (name) => String(name ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+  .replace(/ (s|sem|semester|term) ?[12]$/, "").replace(/(?<=[0-9 ])[ab]$/, "").trim();
+
+/**
+ * Last semester's marks: what is usual for the student, each class's own mark,
+ * and the classes failed. They are optional, so blanks are not reported.
+ */
+function readLastTerm(listed, passingPercent) {
+  const marked = (Array.isArray(listed) ? listed : [])
+    .map(({ name = null, mark }) => ({ name, mark, margin: markMargin(mark, passingPercent)?.margin }))
+    .filter(({ margin }) => margin !== undefined);
+  const byClass = new Map(marked.map(({ name, margin }) => [sameClass(name), margin]));
+  byClass.delete("");
+  return {
+    average: marked.length === 0 ? null : marked.reduce((sum, { margin }) => sum + margin, 0) / marked.length,
+    marginIn: (name) => byClass.get(sameClass(name)) ?? null,
+    failed: marked.filter(({ margin }) => margin < 0).sort((a, b) => a.margin - b.margin).map(({ name, mark }) => ({ name, mark })),
+  };
+}
+
 /**
  * Marks worth checking before anyone acts on them: very low, while most of the
  * student's other marks pass. Two others are needed to compare with. A real
@@ -190,6 +211,10 @@ export function studentFacts(student, context, settings) {
   const gpa = readNumber(prior.gpa, "prior.gpa", 0, 5, missing);
   const priorRate = readNumber(prior.attendanceRate, "prior.attendanceRate", 0, 1, missing);
   const failedClasses = readNumber(prior.failedClasses, "prior.failedClasses", 0, 20, missing);
+  const lastTerm = readLastTerm(prior.courses, context.passingPercent);
+  // A number that was given wins over counting last semester's failing marks.
+  const failedBefore = failedClasses !== null || lastTerm.average === null
+    ? { failedClasses } : { failedClasses: lastTerm.failed.length, classes: lastTerm.failed };
 
   const failing = (margin) => margin < 0;
   const low = (margin) => margin >= 0 && margin < lowMargin;
@@ -209,8 +234,12 @@ export function studentFacts(student, context, settings) {
   return {
     missing,
     checkMarks: doubtful.map(({ name, mark }) => ({ name, mark })),
-    marks: courses.filter(({ read }) => read).map((course) => ({ margin: course.read.margin, check: doubtful.includes(course) })),
-    gpaMargin: gpa === null ? null : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
+    // One entry for every class, as points above passing. null where there is no mark.
+    classes: courses.map((course) => ({
+      margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name),
+    })),
+    // What is usual for the student, before this semester.
+    history: gpa === null ? lastTerm.average : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
     // Share of the term still to come. Half is assumed when nobody said.
     remaining: elapsed === null ? 0.5 : Math.max(0, 1 - elapsed / termDays),
     facts: {
@@ -221,7 +250,7 @@ export function studentFacts(student, context, settings) {
       courses_close: count(close),
       prior_gpa: known(gpa),
       prior_attendance_rate: known(priorRate),
-      prior_failed_classes: known(failedClasses),
+      prior_failed_classes: known(failedBefore.failedClasses),
     },
     // What the counselor is shown as the evidence for each fact.
     evidence: {
@@ -232,7 +261,7 @@ export function studentFacts(student, context, settings) {
       courses_close: having(low),
       prior_gpa: { gpa },
       prior_attendance_rate: { attendanceRate: priorRate },
-      prior_failed_classes: { failedClasses },
+      prior_failed_classes: failedBefore,
     },
   };
 }

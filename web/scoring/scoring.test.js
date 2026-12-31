@@ -199,15 +199,20 @@ test("a worse record never lowers urgency, for any mix of marks, day, absences a
     // From 20 up, so that no mark is waiting to be checked.
     const marks = Array.from({ length: 1 + random(8) }, () => 20 + random(81));
     const day = 1 + random(89);
-    const record = { marks, absent: random(day), gpa: random(40) / 10, failedClasses: random(4) };
-    const score = ({ marks, absent, gpa, failedClasses }) => one({
-      courses: marks.map((mark) => course(mark)), daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses },
+    // Some classes have no mark yet, and some were not taken last semester.
+    if (random(4) === 0) marks[random(marks.length)] = null;
+    const last = marks.map(() => (random(3) === 0 ? null : random(101)));
+    const record = { marks, last, absent: random(day), gpa: random(2) ? random(40) / 10 : null, failedClasses: random(2) ? random(4) : null };
+    const named = (list) => list.map((mark, k) => course(mark, `Class ${k}`));
+    const score = ({ marks, last, absent, gpa, failedClasses }) => one({
+      courses: named(marks), daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses, courses: named(last) },
     }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
     const before = score(record);
     const which = random(marks.length);
+    const lower = (list, least) => list.map((mark, k) => (k === which && mark !== null ? least + random(mark - least + 1) : mark));
     for (const worse of [
-      { marks: marks.map((mark, k) => (k === which ? 20 + random(mark - 19) : mark)) },
-      { absent: record.absent + 1 }, { gpa: Math.max(0, record.gpa - 0.5) }, { failedClasses: record.failedClasses + 1 },
+      { marks: lower(marks, 20) }, { last: lower(last, 0) }, { absent: record.absent + 1 },
+      record.gpa !== null && { gpa: Math.max(0, record.gpa - 0.5) }, record.failedClasses !== null && { failedClasses: record.failedClasses + 1 },
     ]) assert.ok(score({ ...record, ...worse }) >= before, JSON.stringify([record, day, worse]));
   }
 });
@@ -226,6 +231,53 @@ test("urgency matches a hand count", () => {
   near(at([course(60)], { prior: { gpa: 3, failedClasses: 1 } }), -Math.log(1 - chance(0.1875 * (0.4 * 25 - 5))));
   // Missing a quarter of the days takes 10 * 0.2 off, times the square root of the half still to come.
   near(at([course(60)], { daysAbsent: 11.25 }), -Math.log(1 - chance(-2 * Math.sqrt(0.5))));
+  // Last semester's average of 70 stands in for the GPA. The class itself had 80, which is half of what is usual there.
+  const last = (...marks) => ({ prior: { courses: marks.map((mark, k) => course(mark, k === 0 ? "Course" : "Another")) } });
+  near(at([course(60)], last(80, 60)), -Math.log(1 - chance(0.1875 * (0.4 * 10 + 20) / 2)));
+  // A class failed then also takes 5 off, once: usual is 0.4 * -10 - 5, and the class's own mark was -10.
+  near(at([course(60)], last(50)), -Math.log(1 - chance(0.1875 * (-9 - 10) / 2)));
+  // A class with no mark yet stands at the usual level, and counts for as much as the pull.
+  near(at([course(64), course(null)]), -Math.log(1 - chance(4)) - 0.1875 * Math.log(1 - chance(4)));
+  // With no marks at all, a GPA of 2.0 (75, or 15 above passing) is all there is.
+  near(at([course(null)], { prior: { gpa: 2 } }), -0.1875 * Math.log(1 - chance(15)));
+});
+
+test("last semester's marks are matched by class, and stand in for what was not given", () => {
+  const score = (name, last, prior = {}) =>
+    one({ courses: [course(60, name), course(75, "Art")], prior: { courses: last, ...prior } }, CONTEXT, RULESET);
+  const urgency = (...args) => score(...args).score;
+  // The same average last semester, with the low mark in this class or in another one.
+  const matches = (now, then) => urgency(now, [course(50, then), course(90, "Band")]) > urgency(now, [course(90, then), course(50, "Band")]);
+  for (const [now, then] of [
+    ["Algebra 1", "ALGEBRA 1 "], ["Algebra 1B", "Algebra 1A"], ["English 9 S2", "English 9 Sem 1"],
+    ["Biology B", "Biology A"], ["U.S. History", "U S History"], ["数学", "数学"], ["Español 1", "español 1"],
+  ]) assert.ok(matches(now, then), `${now} and ${then}`);
+  for (const [now, then] of [["Algebra 2", "Algebra 1"], ["English 10", "English 9"], ["数学", "物理"], ["", ""]]) assert.ok(!matches(now, then), `${now} and ${then}`);
+
+  // Classes failed are counted from the marks, unless a number was given.
+  const failed = score("Biology", [course(40, "Biology"), course("F", "Civics"), course(80, "Band")]);
+  const reason = ({ reasons }) => reasons.find((r) => r.code === "failed_last_term")?.values;
+  assert.deepEqual(reason(failed), { failedClasses: 2, classes: [course(40, "Biology"), course("F", "Civics")] });
+  assert.deepEqual(reason(score("Biology", [course(40, "Biology")], { failedClasses: 3 })), { failedClasses: 3 });
+  assert.equal(reason(score("Biology", [course(40, "Biology")], { failedClasses: 0 })), undefined);
+  assert.equal(urgency("Biology", []), urgency("Biology", null), "nothing given adds nothing");
+  assert.equal(urgency("Biology", [course(null, "Biology"), course("Inc", "Civics")]), urgency("Biology", null), "nor do blanks");
+  assert.deepEqual(failed.missing, score("Biology", null).missing, "optional, so never reported as missing");
+});
+
+test("a class with no mark yet counts for less as the semester goes on", () => {
+  const added = (day, prior) => {
+    const at = (...courses) => one({ courses, daysEnrolled: day, prior }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
+    return at(course(65), course(null)) - at(course(65));
+  };
+  assert.ok(added(5, null) > added(30, null) && added(30, null) > added(60, null) && added(60, null) > 0);
+  assert.equal(added(90, null), 0);
+  assert.ok(added(5, { gpa: 1.5 }) > added(5, { gpa: 3.5 }), "at the student's usual level");
+  const none = (prior) => one({ courses: [course(null), course("")], prior }, CONTEXT, RULESET);
+  assert.equal(none(null).score, null, "nothing to go on");
+  assert.ok(none({ gpa: 1.5 }).score > none({ gpa: 3.5 }).score);
+  assert.equal(none({ gpa: 1.5 }).level, "not_enough_data", "history alone is not a sign");
+  assert.equal(one({ courses: [], prior: { gpa: 1.5 } }, CONTEXT, RULESET).score, null);
 });
 
 test("the counselor sets the list length", () => {

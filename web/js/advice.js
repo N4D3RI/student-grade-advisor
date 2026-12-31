@@ -15,7 +15,7 @@ const WORDING = {
   failing_courses: (v) => `Failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
-  failed_last_term: (v) => `Failed ${classes(v.failedClasses)} last semester`,
+  failed_last_term: (v) => (v.classes ? `Was failing ${classes(v.classes.length)} in last semester's records: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last semester`),
   low_start: (v) => `Last year: ${v.gpa} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
 };
 

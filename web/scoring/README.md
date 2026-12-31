@@ -20,12 +20,15 @@ const { scorer, target, rules, results } = scoreAll(students, context, RULESET);
 
 **student**: `{ studentId, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
 courses: [{ name, mark, confirmed }], prior: { gpa, attendanceRate,
-failedClasses } }`. Rates run from 0 to 1. `gradeLevel` is a whole number. A mark
-is a percent or a letter. `confirmed: true` says someone checked a very low mark
-and it is right. `prior` is last year's GPA (on a 4 point scale) and attendance,
-and the number of classes failed last semester. Use `null` for anything unknown, never 0. Only `studentId`
-is required. Day counts are used before `attendanceRate`, and
-`schoolDaysElapsed` stands in for a missing `daysEnrolled`.
+failedClasses, courses: [{ name, mark }] } }`. Rates run from 0 to 1.
+`gradeLevel` is a whole number. A mark is a percent or a letter. `confirmed:
+true` says someone checked a very low mark and it is right. `prior` is last
+year's GPA (on a 4 point scale) and attendance, then last semester: the number
+of classes failed, and the marks. Without a number, the failing marks are
+counted. Use `null` for anything unknown, never 0. Only `studentId` is required.
+Day counts are used before `attendanceRate`, and `schoolDaysElapsed` stands in
+for a missing `daysEnrolled`. List classes that have no mark yet, because they
+count too.
 
 **context**: `{ recordsDate, schoolDaysElapsed, termDays, passingPercent,
 listLength }`. `schoolDaysElapsed` counts school days since the semester began,
@@ -47,7 +50,7 @@ attendance, reasons, missing, checkMarks }`
 | `order` | place among everyone with a grades sign, ties share a place, `null` without one |
 | `flagged` | `order` is within the list length |
 | `keptPlace` | the student moved up into a kept place, ahead of someone more urgent |
-| `score` | the urgency behind `order`, for ordering only, not a probability |
+| `score` | the urgency behind `order`, for ordering only, not a probability. `null` with no marks and no history |
 | `risk` | always `null` until the chance behind `score` has been checked on a US school |
 | `attendance` | `{ level, order, flagged }` for the attendance list |
 | `reasons` | `[{ code, rule, strength, values }]` |
@@ -57,7 +60,7 @@ attendance, reasons, missing, checkMarks }`
 | reason code | values |
 | --- | --- |
 | `failing_courses`, `close_to_failing` | `{ courses: [{ name, mark, needed }], graded }`, lowest mark first |
-| `failed_last_term` | `{ failedClasses }` |
+| `failed_last_term` | `{ failedClasses, classes: [{ name, mark }] }`, with `classes` only when they were counted from last semester's marks |
 | `low_start` | `{ gpa, attendanceRate }`, both from last year |
 | `missed_days` | `{ rate, daysAbsent, daysEnrolled }`, `daysAbsent` is `null` if only a percent was given |
 
@@ -70,9 +73,12 @@ assumes graded work is spread evenly over the semester, so say "about".
 Urgency comes from the chance of failing at least one class.
 
 1. Early in a semester a mark rests on little work, so each one is first pulled
-   toward the student's usual level: the average of their marks, last year's GPA
-   if known, less 5 points for each class failed last semester. The pull is
-   strong in the first weeks and small after midterm. Absences take a little off.
+   toward the student's usual level: the average of their marks and last year's
+   GPA, or last semester's marks without one, less 5 points for each class failed
+   last semester. If they had the same class last semester, its mark then is half
+   of what is usual there. The pull is strong in the first weeks and small after
+   midterm. Absences take a little off. A class with no mark yet stands at the
+   usual level and counts for less as the semester goes on.
 2. The result is compared with how far marks still tend to move in the time left.
    Three points above passing is precarious in week three and fairly safe in the
    last week. This gives a chance of failing each class.
@@ -80,7 +86,7 @@ Urgency comes from the chance of failing at least one class.
 
 A worse record never makes a student less urgent, with one exception. A mark
 under 20, when the student is mostly passing, is often a mistake or work not
-entered yet, so until it is confirmed it counts as a 60% chance of failing at
+entered yet, so until it is confirmed it counts as a 40% chance of failing at
 most. Without this, wrong zeros pushed out students who needed help.
 
 `urgency()` in `score.js` has the formula and `rules.js` has its settings.
@@ -103,13 +109,27 @@ beforehand.
 Models trained on the first school's own records reached 93.2% on the first row,
 so there was little left to gain from training on these inputs.
 
+Version 6 added last semester's marks and classes with no mark yet. It was
+tested against version 5 in the same way, except that the Chinese half had been
+used once before.
+
+| Students not used to set it | What was measured | Version 5 | Version 6 |
+| --- | --- | --- | --- |
+| The same 1,386 in Ningbo | Ranked above, as before | 93.1% | 93.2% |
+| The same, with 15% of their marks removed | Ranked above | 91.8% | 92.2% |
+| 120 made-up US schools, all semester | Share of a list of 10% who failed a class | 90.4% | 91.2% |
+| The same, in the first two weeks | Ranked above | 85.8% | 87.6% |
+
+The Portuguese records have neither, so nothing changed there. The gain is
+mostly in the first weeks, and that part rests on made-up schools alone.
+
 What this does not show:
 
 * None of these are US schools, and neither set of records had attendance in a
   usable form. The Chinese figures are averages over passing marks of 60, 65, 70
   and 75, to stand for schools where fewer or more students fail.
-* They start at midterm or after a third of the year. The first weeks have only
-  been tested on made-up schools.
+* The real records start at midterm or after a third of the year. The first
+  weeks have only been tested on made-up schools.
 * About 2% of the students who failed a class had no sign at midterm, so no list
   would have had them.
 

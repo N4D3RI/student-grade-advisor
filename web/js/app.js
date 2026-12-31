@@ -186,7 +186,7 @@ function score({ students, settings }) {
 }
 
 function record() {
-  const roster = log.applyChecks(state.roster, state.records);
+  const roster = log.forThisTerm(state.roster, state.records);
   log.addPredictions(state.records, roster, score(roster));
   state.changes = allChanges(state.records, roster);
 }
@@ -555,6 +555,7 @@ function studentPage(index) {
   const change = state.changes.byStudent.get(studentId);
   const needed = neededToPass(result);
   const outcome = log.outcomeFor(state.records, studentId, term);
+  const lastGrades = prediction?.inputs.prior?.courses ?? [];
 
   const kind = select({ onchange: () => (statusField.hidden = kind.value === "none") }, Object.entries(log.HELP_KINDS));
   const status = select({}, Object.entries(log.HELP_STATUS));
@@ -624,6 +625,7 @@ function studentPage(index) {
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
     student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), markText(c.mark)))))),
     student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this semester: ${student.prior.gpa}`),
+    lastGrades.length > 0 && h("p", { className: "after" }, `Grades last semester: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
     h("h2", {}, "How the term ended"),
     h("p", { className: "soft" }, "Fill this in once final grades are out. A later version will use it to learn when it was right."),
     h("form", { onsubmit: addOutcome }, h("div", { className: "fields" }, field("Result", ended), counts), h("button", { type: "submit" }, "Record result")),
