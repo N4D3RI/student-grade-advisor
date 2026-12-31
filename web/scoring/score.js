@@ -84,8 +84,7 @@ function applyRule(rule, facts, grade, day) {
 }
 
 /**
- * How likely each class is to be failed, as a function of `help`: points added
- * to the work still to come, 0 for none.
+ * Where each class is likely to end, and how far it can still move from there.
  *
  * Each mark is first moved to where it is likely to end. Early in a term a mark
  * rests on little work, so it is pulled toward the student's usual level: the
@@ -113,29 +112,36 @@ function outlook({ classes, remaining, facts, history }, u) {
   const usual = average + u.history * ((history ?? average) - average) - u.failedClass * failed;
   const rate = Math.max(facts.absence_rate.min, 0);
   const strain = Math.sqrt(remaining) * u.absence * Math.max(0, rate - u.absenceFrom);
-  return (help) => classes.map(({ margin, check, last, gone }) => {
+  return classes.map(({ margin, check, last, gone }) => {
     const pull = (1 - gone) / (1 + gone / u.settle);
-    const move = u.floor + u.spread * (1 - gone);
     const usualHere = last === null ? usual : usual + u.sameClass * (last - usual);
-    const expected = (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain + help * remaining;
     return {
       weight: margin === null ? pull : 1,
-      // 1.7 makes this curve match a normal one with `move` as its deviation.
-      chance: (check ? u.doubt : u.sure) / (1 + Math.exp((1.7 * expected) / move)),
+      most: check ? u.doubt : u.sure, // the chance of failing never goes above this
+      end: (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain, // points above passing
+      move: u.floor + u.spread * (1 - gone),
     };
   });
 }
 
-/** -ln(chance of passing every class). */
-const urgencyOf = (classes) => classes.reduce((sum, { weight, chance }) => sum - weight * Math.log(1 - chance), 0);
+/** The chance of failing a class, with `extra` points added to where it ends. */
+const chanceOf = ({ most, end, move }, extra = 0) =>
+  // 1.7 makes this curve match a normal one with `move` as its deviation.
+  most / (1 + Math.exp((1.7 * (end + extra)) / move));
+
+/** What learn.js needs to know about a student, or null when there is nothing to go on. */
+export function outlookOf(student, context, ruleset) {
+  const read = studentFacts(student, context, ruleset.settings);
+  return outlook(read, ruleset.settings.urgency)?.map(({ weight, most, end, move }) => ({ weight, most, x: (1.7 * end) / move })) ?? null;
+}
 
 /**
  * Two different questions, both for putting students in order. Neither is a
  * tested probability.
  *
- * score: how likely is the student to fail something? A worse record never
- * lowers it, with one exception: a mark low enough to be a mistake counts for
- * less until someone has checked it.
+ * score: how likely is the student to fail something? This is -ln(chance of
+ * passing every class). A worse record never lowers it, with one exception: a
+ * mark low enough to be a mistake counts for less until someone has checked it.
  *
  * reach: how much could help still change? It is the number of classes that
  * some more points on the work still to come would turn from failed to passed,
@@ -145,10 +151,12 @@ const urgencyOf = (classes) => classes.reduce((sum, { weight, chance }) => sum -
  * are marked `beyond`. They need more than a check-in, and must be shown.
  */
 function judge(read, { urgency: u, help }) {
-  const at = outlook(read, u);
-  if (at === null) return { score: null, reach: null, beyond: false };
-  const [now, helped] = [at(0), at(help.points)];
-  const [score, after] = [urgencyOf(now), urgencyOf(helped)];
+  const classes = outlook(read, u);
+  if (classes === null) return { score: null, reach: null, beyond: false };
+  const at = (extra) => classes.map((c) => ({ weight: c.weight, chance: chanceOf(c, extra) }));
+  const urgency = (list) => list.reduce((sum, { weight, chance }) => sum - weight * Math.log(1 - chance), 0);
+  const [now, helped] = [at(0), at(help.points * read.remaining)];
+  const [score, after] = [urgency(now), urgency(helped)];
   const saved = now.reduce((sum, { weight, chance }, i) => sum + weight * (chance - helped[i].chance), 0);
   return {
     score: Number(score.toFixed(4)),
