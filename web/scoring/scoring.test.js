@@ -188,6 +188,44 @@ test("a worse record never lowers urgency", () => {
   }
   assert.ok(score({ prior: { failedClasses: 1 } }) > score({ prior: { failedClasses: 0 } }));
   assert.equal(score({ prior: null }), score({ prior: { failedClasses: 0 } }), "unknown adds nothing");
+  assert.ok(score({ prior: { gpa: 1.5 } }) > score({ prior: { gpa: 1.6 } }));
+  assert.equal(score({ prior: null }), score({ prior: { gpa: 1.5 } }), "70 on average, and a GPA of 1.5, say the same");
+});
+
+test("a worse record never lowers urgency, for any mix of marks, day, absences and history", () => {
+  let seed = 7;
+  const random = (n) => (seed = (seed * 16807) % 2147483647) % n;
+  for (let i = 0; i < 4000; i++) {
+    // From 20 up, so that no mark is waiting to be checked.
+    const marks = Array.from({ length: 1 + random(8) }, () => 20 + random(81));
+    const day = 1 + random(89);
+    const record = { marks, absent: random(day), gpa: random(40) / 10, failedClasses: random(4) };
+    const score = ({ marks, absent, gpa, failedClasses }) => one({
+      courses: marks.map((mark) => course(mark)), daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses },
+    }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
+    const before = score(record);
+    const which = random(marks.length);
+    for (const worse of [
+      { marks: marks.map((mark, k) => (k === which ? 20 + random(mark - 19) : mark)) },
+      { absent: record.absent + 1 }, { gpa: Math.max(0, record.gpa - 0.5) }, { failedClasses: record.failedClasses + 1 },
+    ]) assert.ok(score({ ...record, ...worse }) >= before, JSON.stringify([record, day, worse]));
+  }
+});
+
+test("urgency matches a hand count", () => {
+  const at = (courses, over = {}, day = 45) =>
+    one({ courses, daysEnrolled: day, prior: null, ...over }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
+  const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-4, `${value} is not ${expected}`);
+  // At the passing mark the chance of failing is half of 98%.
+  near(at([course(60)]), -Math.log(1 - 0.49));
+  near(at([course(60), course(60)]), -2 * Math.log(1 - 0.49));
+  // Midterm: a pull of 0.5 / (1 + 0.5 / 0.3) = 0.1875 toward the average of 70, and 7.5 points of movement.
+  const chance = (expected) => 0.98 / (1 + Math.exp((1.7 * expected) / 7.5));
+  near(at([course(50), course(90)]), -Math.log(1 - chance(-10 + 0.1875 * 20)) - Math.log(1 - chance(30 - 0.1875 * 20)));
+  // A GPA of 3.0 stands for 85, or 25 above passing, and is 40% of the usual level. One failed class takes off 5.
+  near(at([course(60)], { prior: { gpa: 3, failedClasses: 1 } }), -Math.log(1 - chance(0.1875 * (0.4 * 25 - 5))));
+  // Missing a quarter of the days takes 10 * 0.2 off, times the square root of the half still to come.
+  near(at([course(60)], { daysAbsent: 11.25 }), -Math.log(1 - chance(-2 * Math.sqrt(0.5))));
 });
 
 test("the counselor sets the list length", () => {
@@ -240,7 +278,7 @@ test("students tied for a kept place get it together", () => {
   assert.deepEqual(results.slice(-2).map((r) => [r.order, r.flagged, r.keptPlace]), [[4, true, true], [4, true, true]]);
 });
 
-test("a mark far below the rest is pointed out, and still counts in full", () => {
+test("a mark far below the rest is pointed out, and counts for less until it is checked", () => {
   const check = (...marks) => one({ courses: marks.map((mark) => course(mark)) }, CONTEXT, RULESET).checkMarks.map((c) => c.mark);
   assert.deepEqual(check(0, 85, 90), [0]);
   assert.deepEqual(check(8, 85, 90, 55), [8]);
@@ -249,9 +287,16 @@ test("a mark far below the rest is pointed out, and still counts in full", () =>
   assert.deepEqual(check(0, 90), [], "too few marks to compare");
   assert.deepEqual(check("F", "A", "B"), [], "a letter does not say how low");
   assert.deepEqual(check(null, 85, 90), [], "blank is reported as missing instead");
-  const zero = one({ courses: [course(0), course(85), course(90)] }, CONTEXT, RULESET);
-  assert.equal(zero.level, "strong_signs");
-  assert.ok(zero.score > one({ courses: [course(30), course(85), course(90)] }, CONTEXT, RULESET).score - 1e-9);
+
+  const result = (first) => one({ courses: [first, course(85), course(90)] }, CONTEXT, RULESET);
+  const waiting = result(course(0));
+  assert.equal(waiting.level, "strong_signs", "still a failing class");
+  assert.ok(waiting.score > result(course(62)).score, "still ahead of a class just above passing");
+  assert.ok(waiting.score < result(course(45)).score, "but behind a class that is clearly being failed");
+  const confirmed = result({ ...course(0), confirmed: true });
+  assert.deepEqual(confirmed.checkMarks, []);
+  assert.ok(confirmed.score > result(course(20)).score, "and in full once confirmed");
+  assert.equal(result({ ...course(0), confirmed: "no" }).checkMarks.length, 1, "only true confirms");
 });
 
 test("attendance is its own list", () => {
@@ -286,6 +331,8 @@ test("a malformed rule set is refused", () => {
     (r) => { r.rules[0].grades = ["9"]; },
     (r) => { delete r.settings; },
     (r) => { delete r.settings.urgency.spread; },
+    (r) => { r.settings.urgency.settle = 0; },
+    (r) => { r.settings.urgency.sure = 1; },
     (r) => { r.rules[0].list = "both"; },
     (r) => { r.rules = []; },
     (r) => { r.status = "live"; },

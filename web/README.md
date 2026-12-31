@@ -22,6 +22,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 * Attendance: days absent with days enrolled, or an attendance percentage.
 * Anything unreadable is treated as unknown and listed for the counselor. It never becomes a zero.
 * Attendance has to cover this semester only, not the whole year.
+* GPA before this semester (on a 4 point scale) and the number of classes failed last semester, if a file has them. They are optional and help most early in the semester.
 * Excel workbooks, daily attendance rows and one column per class are not read yet.
 
 ## Privacy
@@ -46,6 +47,7 @@ CSV exports, with one row per student and class for grades, and one row per stud
 
 ## How the week, changes and results work
 
+* **Grades to check first** lists every grade under 20% whose student is mostly passing, because it may be a typing mistake or work not entered yet. It counts for less until the counselor answers. "It is right" makes that class count in full for the rest of the term. "It is a mistake" leaves the grade out until a different one comes in. Both can be undone on the student's page.
 * **This week** takes the scoring order as it is (which keeps 3 of every 10 places for students failing just one class) and shows as many students as the counselor asks for. A student seen in an earlier week steps aside so the next one gets a turn, and comes back if newer records still show warning signs.
 * **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
 * **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
@@ -58,6 +60,7 @@ JSON with `format`, `formatVersion`, `perWeek`, `roster` and `records`. Records 
 | --- | --- |
 | `prediction` | One for every student, flagged or not: the inputs as given, the rules in force, the level and reasons, when it was made and shown, when the result is due, and whether help was already under way (`true`, `false`, or `null` for not known) |
 | `review` | What the counselor thought: `agree`, `already_known`, `not_a_concern` or `missed_student` |
+| `check` | What the counselor found out about a very low grade: `right`, `mistake`, or `undone` to take the answer back |
 | `help` | What was done, when, and its status. `none` means no help was given, which is different from nothing being recorded |
 | `outcome` | How the term ended, with classes failed and taken when known |
 

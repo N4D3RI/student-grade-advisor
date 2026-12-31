@@ -7,6 +7,12 @@ const LETTERS = /^([A-D][+-]?|[EF])$/;
 // Marks that are normal in an export but say nothing about how a class is going.
 const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "P", "PASS", "I", "INC", "W", "WD", "NG", "CR", "EX"]);
 
+// Optional history. Each has a name for messages and a test for a usable value.
+const PRIOR = {
+  gpa: ["GPA", (n) => n >= 0 && n <= 5],
+  failedClasses: ["number of failed classes", (n) => Number.isInteger(n) && n >= 0 && n <= 20],
+};
+
 function number(text) {
   const t = text.replace(/\s*%$/, "").replace(/^(-?\d+),(\d+)$/, "$1.$2");
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null;
@@ -26,12 +32,16 @@ export function buildRoster(tables, settings) {
     const get = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
     const report = (row, what) => issues.push(`${table.name}, line ${row.line}: ${what}`);
 
-    const marks = rows.map((r) => number(get(r, "grade"))).filter((n) => n !== null);
-    if (marks.length >= 3 && Math.max(...marks) <= 5) {
+    const highest = (key) => rows.reduce((most, r) => Math.max(most, number(get(r, key)) ?? -Infinity), -Infinity);
+
+    const marks = rows.filter((r) => number(get(r, "grade")) !== null).length;
+    if (marks >= 3 && highest("grade") <= 5) {
       throw new FileProblem(`${table.name}: the class grades look like a 4 point scale. This version reads percentages from 0 to 100, or letters from A to F.`);
     }
-    const rates = rows.map((r) => number(get(r, "attendanceRate"))).filter((n) => n !== null);
-    const rateScale = rates.length && Math.max(...rates) <= 1 ? 1 : 100;
+    const mostPresent = highest("attendanceRate");
+    const rateScale = mostPresent > -Infinity && mostPresent <= 1 ? 1 : 100;
+    const gpaScale = highest("gpa") <= 5;
+    if (!gpaScale) issues.push(`${table.name}: the GPA column goes above 5, so it was left out. This version reads a 4 point scale.`);
 
     for (const row of rows) {
       const id = get(row, "studentId");
@@ -55,6 +65,7 @@ export function buildRoster(tables, settings) {
 
       if (m.grade >= 0) readGrade(row, s, get, report);
       readAttendance(row, s, get, report, rateScale);
+      for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
     }
   }
 
@@ -111,13 +122,23 @@ export function buildRoster(tables, settings) {
     Object.assign(s, next);
   }
 
+  function readPrior(key, row, s, get, report) {
+    const [what, usable] = PRIOR[key];
+    const text = get(row, key);
+    if (NO_GRADE.has(text.toUpperCase())) return;
+    const value = number(text);
+    if (value === null || !usable(value)) report(row, `${what} "${text}" could not be read.`);
+    else if (s.prior[key] !== null && s.prior[key] !== value) report(row, `student ${s.studentId} has more than one ${what}. The first was used.`);
+    else s.prior[key] = value;
+  }
+
   const list = [...students.values()];
   if (!list.length) throw new FileProblem("No students were found in these files.");
   if (!has.grades && !has.attendance) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
   for (const s of list) s.name ||= `Student ${s.studentId}`;
   // Some rules depend on how far into the term it is. The longest enrollment in the file says so.
-  const enrolled = list.map((s) => s.daysEnrolled).filter((n) => n !== null);
-  const schoolDays = settings.schoolDays ?? (enrolled.length ? Math.max(...enrolled) : null);
+  const longest = list.reduce((most, s) => Math.max(most, s.daysEnrolled ?? 0), 0);
+  const schoolDays = settings.schoolDays ?? (longest || null);
   return { students: list, issues, has, settings: { ...settings, schoolDays } };
 }
 

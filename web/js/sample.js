@@ -3,6 +3,8 @@
 const FIRST = ["Ava", "Mateo", "Priya", "Jordan", "Lena", "Omar", "Grace", "Tyrell", "Mei", "Lucas", "Nadia", "Caleb", "Rosa", "Ethan", "Zoe", "Samir", "Hannah", "Diego", "Imani", "Noah"];
 const LAST = ["Brooks", "Rivera", "Shah", "Ellis", "Novak", "Haddad", "Kim", "Coleman", "Lindqvist", "Okafor", "Pereira", "Walsh"];
 const COURSES = { 9: ["Algebra 1", "Biology", "English 9", "World History", "Spanish 1"], 10: ["Geometry", "Chemistry", "English 10", "World History", "Spanish 2"], 11: ["Algebra 2", "Physics", "English 11", "US History", "Art"], 12: ["Statistics", "Environmental Science", "English 12", "Government", "Economics"] };
+// Two low grades to check: one entered as zero by mistake, one real. By student and class number.
+const TO_CHECK = { "4,2": 0, "30,1": 12 };
 const DAYS = 74;
 export const DAYS_EARLIER = 15;
 
@@ -15,7 +17,7 @@ export function sampleFiles({ earlier = false, count = 60 } = {}) {
   };
   const past = (i, n) => ((i * 37 + n * 53) % 27) - 11;
   const grades = ["Student ID,Student Name,Grade Level,Course,Current Grade"];
-  const attendance = ["Student ID,Student Name,Days Absent,Days Enrolled"];
+  const attendance = ["Student ID,Student Name,Days Absent,Days Enrolled,Cumulative GPA"];
   for (let i = 0; i < count; i++) {
     const id = `S${1001 + i}`;
     const name = `${FIRST[i % FIRST.length]} ${LAST[(i * 5 + Math.floor(i / 12)) % LAST.length]}`;
@@ -27,12 +29,13 @@ export function sampleFiles({ earlier = false, count = 60 } = {}) {
       COURSES[level].forEach((course, n) => {
         const now = Math.min(100, Math.round(base - absent * 0.7 + random() * 18 - 9));
         // Most grades barely move. About one in nine moved enough to notice.
-        const mark = earlier && (i * 5 + n * 3 + 4) % 9 === 0 ? Math.min(100, Math.max(30, now + past(i, n))) : now;
+        const mark = earlier && (i * 5 + n * 3 + 4) % 9 === 0 ? Math.min(100, Math.max(30, now + past(i, n))) : earlier ? now : (TO_CHECK[[i, n]] ?? now);
         grades.push(`${id},${name},${level},${course},${mark}`);
       });
     }
     const recent = Math.min(absent, i % 3 === 0 ? 0 : Math.round(absent * 0.2));
-    if (i !== 41) attendance.push(`${id},${name},${earlier ? absent - recent : absent},${earlier ? DAYS - DAYS_EARLIER : DAYS}`);
+    const gpa = Math.min(4, Math.max(0.5, (base - 55) / 10 + past(i, 9) / 40)).toFixed(1);
+    if (i !== 41) attendance.push(`${id},${name},${earlier ? absent - recent : absent},${earlier ? DAYS - DAYS_EARLIER : DAYS},${gpa}`);
   }
   const end = earlier ? "-earlier.csv" : ".csv";
   return [

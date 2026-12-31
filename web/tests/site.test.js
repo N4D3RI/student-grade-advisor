@@ -77,6 +77,24 @@ test("roster: attendance percent, as 0 to 100 or 0 to 1", () => {
   assert.equal(read("ID,Attendance Rate\n1,0.85\n2,1").students[1].attendanceRate, 1);
 });
 
+test("roster: last year's GPA and failed classes are read when given, and never guessed", () => {
+  const r = read(["ID,Course,Score\n1,Art,80\n2,Art,80\n3,Art,80", "ID,Cumulative GPA,Classes Failed Last Semester\n1,2.5,1\n2,N/A,\n3,-1,1.5\n1,3.0,1"]);
+  assert.deepEqual(r.students.map((s) => [s.prior.gpa, s.prior.failedClasses]), [[2.5, 1], [null, null], [null, null]]);
+  assert.equal(r.issues.length, 3);
+  assert.match(r.issues[2], /more than one GPA. The first was used/);
+  const hundred = read("ID,Course,Score,GPA\n1,Art,80,91\n2,Art,80,3");
+  assert.deepEqual(hundred.students.map((s) => s.prior.gpa), [null, null]);
+  assert.match(hundred.issues[0], /GPA column goes above 5/);
+  // The history reaches the scoring: a lower GPA makes the same grades more urgent.
+  const { results } = score(read("ID,Course,Score,GPA,Failed Classes\n1,Art,55,3.9,0\n2,Art,55,1.2,0\n3,Art,55,1.2,2"));
+  assert.ok(results[0].score < results[1].score && results[1].score < results[2].score);
+});
+
+test("roster: a very long file can be read", () => {
+  const rows = Array.from({ length: 200000 }, (_, i) => `${i % 25000},C${i % 8},${50 + (i % 50)},0,60`);
+  assert.equal(read(`ID,Course,Score,Days Absent,Days Enrolled\n${rows.join("\n")}`).students.length, 25000);
+});
+
 test("scoring: files become levels, plain reasons and a next step", () => {
   const head = "ID,Grade Level,Course,Score,Days Absent,Days Enrolled\n";
   const r = read(head + "1,10,Art,40,12,60\n2,12,Art,90,7,60\n3,9th,Art,90,0,60\n4,9,Art,90,,\n5,11,Art,90,7,60");
@@ -107,6 +125,41 @@ test("scoring: a grade that may be a mistake is named, and others say nothing", 
   const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,0,0,45\n1,Math,85,0,45\n1,Music,90,0,45\n2,Art,50,0,45\n2,Math,85,0,45\n2,Music,90,0,45"));
   assert.match(checkText(results[0]), /^Check with the teacher first: Art \(0%\) is far below/);
   assert.equal(checkText(results[1]), "");
+});
+
+test("checks: right counts in full, a mistake is left out until the grade changes, and both can be undone", () => {
+  const records = [];
+  const file = (mark, date = "2026-12-01") => read(`ID,Course,Score,Days Absent,Days Enrolled\n1,Art,${mark},0,45\n1,Math,85,0,45\n1,Music,90,0,45\n1,PE,95,0,45`, { ...SETTINGS, recordsDate: date });
+  const roster = file(0);
+  const now = (r = roster) => score(log.applyChecks(r, records)).results[0];
+  const answer = (verdict) => log.addCheck(records, { studentId: "1", term: "Fall", course: "Art", mark: 0, verdict });
+  const before = now();
+  assert.equal(before.checkMarks.length, 1);
+
+  answer("right");
+  assert.ok(now().score > before.score);
+  assert.deepEqual(now().checkMarks, []);
+  assert.deepEqual(now(file(5)).checkMarks, [], "still right when it moves a little");
+
+  answer("mistake");
+  assert.equal(now().level, "no_signs");
+  assert.equal(now().missing[0].course, "Art");
+  assert.equal(now(file(5)).checkMarks.length, 1, "a different grade is looked at afresh");
+  assert.equal(now(file(70)).level, "no_signs");
+  assert.deepEqual(now({ ...roster, settings: { ...roster.settings, term: "Spring" } }), before, "answers stay in their term");
+
+  answer("undone");
+  assert.deepEqual(now(), before);
+  assert.equal(roster.students[0].courses[0].mark, 0, "the grade from the file is kept");
+
+  // The stored prediction holds what was scored, and the file opens again.
+  answer("mistake");
+  const checked = log.applyChecks(roster, records);
+  log.addPredictions(records, checked, score(checked));
+  assert.equal(records.at(-1).inputs.courses[0].mark, null);
+  const saved = log.toWorkFile({ roster, records, sample: false, perWeek: 10 });
+  assert.deepEqual(log.fromWorkFile(saved).records, records);
+  assert.throws(() => log.fromWorkFile(saved.replace('"verdict":"undone"', '"verdict":"maybe"')), /damaged/);
 });
 
 test("week: missing school is its own list", () => {

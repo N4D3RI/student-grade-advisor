@@ -1,9 +1,11 @@
 // The first rule set: will this student fail any class this semester?
 //
-// Status is "trial". No version of these rules has been tested on real student
-// records. Most of the evidence is about ninth graders in large US districts
-// before the pandemic, and no study was found that tested early-term cutoffs
-// in grades 10 to 12. basis.kind is "guess" wherever a number is a judgement.
+// Status is "trial". The order of the list has been tested on past records from
+// high schools in China and Portugal (see README.md), but nothing here has been
+// tested on a US school. Most of the evidence for the rules is about ninth
+// graders in large US districts before the pandemic, and no study was found
+// that tested early-term cutoffs in grades 10 to 12. basis.kind is "guess"
+// wherever a number is a judgement.
 //
 // Any change to a cutoff needs a new version, because stored predictions refer
 // to it.
@@ -15,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "4",
+  version: "5",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -31,7 +33,7 @@ export const RULESET = {
     listShare: 0.1,
     // Guess: a mark this low, when the student's other marks mostly pass, may
     // be a typing mistake or missing work entered as zero. The counselor is
-    // asked to check it. It still counts in full until someone does.
+    // asked to check it, and until then it counts for less (see doubt below).
     checkBelow: 20,
     // Places on the check-in list kept for students failing exactly one class
     // they can still pass, who are otherwise crowded out by students failing
@@ -39,19 +41,33 @@ export const RULESET = {
     // made-up schools. "Can still pass" means needing no more than this
     // average on the remaining work, which is a guess.
     oneClass: { share: 0.3, maxNeeded: 95 },
-    // How the check-in list is ordered. All in grade points. These were picked
-    // on made-up schools, so real records should replace them. One real check:
-    // for 233 university statistics students, the final grade differed from
-    // the marks so far by 10.2 points (standard deviation) after one of three
-    // exams and 6.0 after two. These settings assume 10.3 and 8.2. See
-    // urgency() in score.js.
+    // How the check-in list is ordered. urgency() in score.js uses these. They
+    // were set on made-up US schools together with half of the real records
+    // described in README.md, then checked on the other half. Moving any one
+    // of them by a quarter changes the results by less than half a point. In
+    // grade points unless it says otherwise.
     urgency: {
-      floor: 3, // how far a mark can still move at the very end
-      spread: 9, // how much further it can move with the whole term left
-      absence: 10, // room lost if every day were missed, on top of the marks
-      absenceFrom: 0.05, // absences up to this share cost nothing
-      failedClass: 2, // room lost for each class failed last semester
+      // Early marks drift toward the student's usual level. The pull toward it
+      // is left / (1 + gone / settle), both as shares of the term, so 0.68
+      // after a tenth, 0.32 after a third and 0.19 at midterm. A compromise: it
+      // measured 0.36 at midterm in China, but only 0.12 to 0.15 after a third
+      // in Portugal and at a British university.
+      settle: 0.3,
+      gpa: 0.4, // share of the usual level that comes from last year's GPA
+      failedClass: 5, // off the usual level for each class failed last semester
       failedClassMax: 2, // and no more than this many are counted
+      absence: 10, // off every mark if all days were missed, less as the term ends
+      absenceFrom: 0.05, // absences up to this share cost nothing
+      // How far a mark still moves: 3 points at the end, 12 at the start. At
+      // midterm that is 7.5. Measured: 5.2 in China, 9 at a British university.
+      floor: 3,
+      spread: 9,
+      // No class is ever more than this sure to be failed, so that one hopeless
+      // class cannot outweigh two or three others.
+      sure: 0.98,
+      // Guess: nor is a mark that should be checked first. In the Chinese
+      // records only about one in eight midterm zeros ended in a failed class.
+      doubt: 0.6,
     },
   },
   rules: [

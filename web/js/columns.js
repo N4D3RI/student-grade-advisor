@@ -13,6 +13,8 @@ export const FIELDS = [
   { key: "daysAbsent", label: "Days absent", names: ["days absent", "absences", "absent", "total absences", "absent days", "absence days"] },
   { key: "daysEnrolled", label: "School days so far", names: ["days enrolled", "days enroled", "enrolled days", "membership days", "days in membership", "school days", "days possible", "total days"] },
   { key: "attendanceRate", label: "Attendance percent", names: ["attendance rate", "attendance", "attendance percent", "attendance percentage", "ada", "percent present"] },
+  { key: "gpa", label: "GPA before this semester", names: ["gpa", "cumulative gpa", "cum gpa", "overall gpa", "unweighted gpa", "cumulative unweighted gpa", "prior gpa", "previous gpa", "last year gpa", "last year s gpa", "gpa last year"] },
+  { key: "failedClasses", label: "Classes failed last semester", names: ["classes failed last semester", "courses failed last semester", "classes failed", "courses failed", "failed classes", "failed courses", "prior failures"] },
 ];
 
 const plain = (s) => s.toLowerCase().replace(/%/g, " percent").replace(/[^a-z0-9]+/g, " ").trim();
@@ -59,7 +61,7 @@ export function mappingProblems(tables, settings) {
     if (!has(t, "studentId")) {
       problems.push(`${t.name}: choose the student ID column. Names alone can mix up two students.`);
     }
-    if (!["grade", "daysAbsent", "attendanceRate"].some((key) => has(t, key))) {
+    if (!["grade", "daysAbsent", "attendanceRate", "gpa", "failedClasses"].some((key) => has(t, key))) {
       problems.push(`${t.name}: choose a class grade or an attendance column.`);
     }
     if (needsSchoolDays([t]) && t.mapping.attendanceRate < 0 && !(settings.schoolDays > 0)) {

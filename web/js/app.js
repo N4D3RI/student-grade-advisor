@@ -176,8 +176,7 @@ function check(texts, sample) {
   show({ page: "check" });
 }
 
-function score() {
-  const { students, settings } = state.roster;
+function score({ students, settings }) {
   const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark, termDays: null, listLength: state.perWeek };
   const scored = scoreAll(students.map(forScoring), context, RULESET);
   state.scorer = scored.scorer;
@@ -186,15 +185,16 @@ function score() {
 }
 
 function record() {
-  log.addPredictions(state.records, state.roster, score());
-  state.changes = allChanges(state.records, state.roster);
+  const roster = log.applyChecks(state.roster, state.records);
+  log.addPredictions(state.records, roster, score(roster));
+  state.changes = allChanges(state.records, roster);
 }
 
 // Gives the made-up students a past: records from three weeks ago, and some help since.
 function addSampleHistory(settings) {
   const earlier = { ...settings, recordsDate: today(21), schoolDays: null };
   state.roster = buildRoster(sampleFiles({ earlier: true }).map((f) => readTable(f.name, f.text)), earlier);
-  log.addPredictions(state.records, state.roster, score());
+  log.addPredictions(state.records, state.roster, score(state.roster));
   const flagged = state.roster.students.map((student) => ({ student, result: state.results.get(student.studentId) })).filter((e) => e.result.order !== null).sort(inOrder);
   const kinds = ["talked", "family", "teacher", "tutoring"];
   flagged.slice(0, 8).forEach(({ student }, i) =>
@@ -336,7 +336,30 @@ function checkPage() {
 
 const trialNotice = () =>
   state.scorer.status !== "active" &&
-  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They draw on published research but have not been tested on real student records, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from high schools in China and Portugal, but have not been tested on a US school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+
+// Records what the counselor found out about one grade, then scores again.
+function recordCheck(student, course, verdict) {
+  log.addCheck(state.records, { studentId: student.studentId, term: state.roster.settings.term, course: course.name, mark: course.mark, verdict });
+  record();
+  state.unsaved = true;
+  show(current, { push: false, keepPlace: true });
+  say({ right: "Recorded. This grade now counts in full.", mistake: "Recorded. This grade is left out until a different one comes in.", undone: "Undone." }[verdict]);
+}
+const checkButtons = (student, course) => h("span", { className: "pair", role: "group", "aria-label": `${course.name}, ${markText(course.mark)}` }, ["right", "mistake"].map((verdict) => button(log.CHECKS[verdict], () => recordCheck(student, course, verdict))));
+
+// A wrong zero can push aside a student who needs help, so these come before the list.
+function gradesToCheck(all) {
+  const found = all.flatMap(({ student, index, result }) => result.checkMarks.map((course) => ({ student, index, course })));
+  if (!found.length) return null;
+  return h(
+    "details",
+    { className: "group", open: found.length <= 5 },
+    h("summary", {}, h("h2", {}, "Grades to check first", h("span", { className: "count" }, ` ${found.length}`))),
+    h("p", { className: "soft" }, "These are far below the student's other grades, so they may be a mistake or work that is not entered yet. Ask the teacher. Until you know, they count for less in the list below."),
+    h("ul", { className: "checks" }, found.map(({ student, index, course }) => h("li", {}, h("span", {}, button(student.name, () => show({ page: "student", index }), "link"), `, ${course.name}: ${markText(course.mark)}`), checkButtons(student, course)))),
+  );
+}
 
 const entries = () => state.roster.students.map((student, index) => ({ student, index, result: state.results.get(student.studentId) }));
 
@@ -422,6 +445,7 @@ function weekPage() {
     since && h("p", { className: "soft" }, `Since ${niceDate(since)}: ${Object.entries(CHANGES).map(([kind, title]) => `${[...byStudent.values()].filter((c) => c.kind === kind).length} ${title.toLowerCase()}`).join(", ")}.`),
     trialNotice(),
     ...fileNotices(),
+    gradesToCheck(all),
     h("div", { className: "fields" }, field("Students I can see in a week", perWeek)),
     plan.chosen.length > 0 && h("ul", { className: "students" }, plan.chosen.map((e) => studentRow(e))),
     absent.length > 0 && h("details", { className: "group" }, h("summary", {}, h("h3", {}, "Also missing the most school", h("span", { className: "count" }, ` ${absent.length}`))), h("ul", { className: "students" }, absent.map((e) => studentRow(e)))),
@@ -556,6 +580,12 @@ function studentPage(index) {
   };
   failed.oninput = taken.oninput = () => failed.setCustomValidity("");
 
+  const checks = log.checksIn(state.records, term);
+  const checkedNote = (course) => {
+    const verdict = log.checkOf(checks, studentId, course);
+    return verdict && h("span", { className: "small soft" }, verdict === "right" ? "You said this is right. " : "You said this is a mistake. ", button("Undo", () => recordCheck(student, course, "undone"), "link"), " ");
+  };
+
   const daysEnrolled = student.daysEnrolled ?? settings.schoolDays;
   return [
     button("Back", () => history.back(), "link"),
@@ -568,6 +598,7 @@ function studentPage(index) {
       : h("p", {}, result.level === "no_signs" ? "No warning signs in these records." : "There is not enough here to say."),
     missingText(result) && h("p", { className: "soft" }, `No usable ${missingText(result)} in these records.`),
     checkText(result) && h("p", {}, checkText(result)),
+    ...result.checkMarks.map((course) => h("div", { className: "row" }, result.checkMarks.length > 1 && h("span", {}, course.name), checkButtons(student, course))),
     change && h("h2", {}, `${CHANGES[change.kind]} since ${niceDate(change.since)}`),
     change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
     needed.length > 0 && h("h2", {}, "What it takes to pass"),
@@ -589,7 +620,8 @@ function studentPage(index) {
     })),
     h("h2", {}, "Records"),
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
-    student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, markText(c.mark)))))),
+    student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), markText(c.mark)))))),
+    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this semester: ${student.prior.gpa}`),
     h("h2", {}, "How the term ended"),
     h("p", { className: "soft" }, "Fill this in once final grades are out. A later version will use it to learn when it was right."),
     h("form", { onsubmit: addOutcome }, h("div", { className: "fields" }, field("Result", ended), counts), h("button", { type: "submit" }, "Record result")),
