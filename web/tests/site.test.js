@@ -174,7 +174,7 @@ test("roster: last semester's grades can be a column, or a file of their own", (
   assert.deepEqual(mappingProblems([table], SETTINGS), []);
   const both = buildRoster([readTable("now.csv", "ID,Course,Score\n1,Art,80"), table], SETTINGS).students[0];
   assert.deepEqual([both.courses, both.prior.courses], [[course("Art", 80)], [course("Art", 55), course("Civics", 70)]]);
-  assert.deepEqual(score(r).results[0].reasons.map(reasonText), ["Was failing 2 classes in last semester's records: Math (F), Art (55%)"]);
+  assert.deepEqual(score(r).results[0].reasons.map((r) => reasonText(r)), ["Was failing 2 classes in last semester's records: Math (F), Art (55%)"]);
 });
 
 test("roster: a very long file can be read", () => {
@@ -187,7 +187,7 @@ test("grading periods: the names schools use are recognized, and other headers a
   assert.deepEqual(new Set(read("Q1", "Q1 %", "Q1 Final Grade", "1st Quarter", "First Quarter", "QTR 1", "MP1", "Marking Period 1", "1st Nine Weeks", "9WK1", "2026-27 Q1")), new Set(["quarter 1"]));
   assert.deepEqual(new Set(read("S2", "SEM 2", "2nd Semester", "Semester 2 Average", "Spring 2027")), new Set(["semester 2"]));
   assert.deepEqual(new Set(read("6W3", "3rd Six Weeks", "3rd 6 weeks", "SW3")), new Set(["six weeks 3"]));
-  assert.deepEqual(read("T1", "Tri 2", "E1", "Sem 1 Exam", "Final Exam", "Y1", "Final Grade", "2026-2027"), ["term 1", "trimester 2", "exam 1", "exam ", "exam ", "year 1", "year ", "year "]);
+  assert.deepEqual(read("T1", "Tri 2", "E1", "Sem 1 Exam", "Final Exam", "Y1", "Final Grade", "2026-2027"), ["term 1", "trimester 2", "exam 1", "exam ", "exam ", "year 1", "final ", "year "]);
   assert.deepEqual(new Set(read("Grade", "Current Grade", "Semester Grade", "Percent", "Course", "Q1 Absences", "Period 1", "Algebra 1", "English 9", "S1 Credits", "ID")), new Set([""]));
 });
 
@@ -289,7 +289,7 @@ test("scoring: files become levels, plain reasons and a next step", () => {
   assert.equal(scorer.status, "trial");
   assert.equal(r.settings.schoolDays, 60);
   assert.deepEqual(results.map((x) => x.level), ["strong_signs", "some_signs", "no_signs", "not_enough_data", "strong_signs"]);
-  assert.deepEqual(results[0].reasons.map(reasonText).sort(), ["Failing 1 of 1 class: Art (40%)", "Missed 12 of 60 school days (20%)"]);
+  assert.deepEqual(results[0].reasons.map((r) => reasonText(r)).sort(), ["Failing 1 of 1 class: Art (40%)", "Missed 12 of 60 school days (20%)"]);
   assert.equal(missingText(results[2]), "");
   assert.equal(missingText(results[3]), "attendance");
   assert.ok(results.every((x) => nextStep(x).length > 20));
@@ -467,7 +467,7 @@ test("records: last term's records count this term, unless they are old or the f
   assert.deepEqual(first.students[0].prior.courses, [], "what was read from the file is left as it was");
   const { results } = score(log.forThisTerm(first, records));
   assert.ok(results[0].score > score(first).results[0].score);
-  assert.deepEqual(results[0].reasons.map(reasonText), ["Was failing 1 class in last semester's records: Algebra 1A (50%)"]);
+  assert.deepEqual(results[0].reasons.map((r) => reasonText(r)), ["Was failing 1 class in last semester's records: Algebra 1A (50%)"]);
 
   open(first);
   assert.equal(prior(spring("2027-06-07")).courses.length, 2, "and for the whole term");

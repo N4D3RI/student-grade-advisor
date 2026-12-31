@@ -19,12 +19,13 @@ const WORDING = {
   failing_courses: (v) => `Failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
-  failed_last_term: (v) => (v.classes ? `Was failing ${classes(v.classes.length)} in last semester's records: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last semester`),
+  failed_last_term: (v, span) => (v.classes ? `Was failing ${classes(v.classes.length)} in last ${span}'s records: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last ${span}`),
   low_start: (v) => `Last year: ${v.gpa} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
 };
 
-export const reasonText = (reason) =>
-  Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values) : "Another warning sign in these records";
+// `span` is what a final grade covers, a semester or a school year.
+export const reasonText = (reason, span = "semester") =>
+  Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values, span) : "Another warning sign in these records";
 
 // One line for each class that is failing or close to it. Scoring assumes work is spread
 // evenly over the semester, so these are rough.

@@ -2,7 +2,7 @@
 // Anything unreadable is left blank and reported, never guessed.
 
 import { NOT_GRADED, NO_GRADE } from "./cells.js";
-import { useOfRow } from "./columns.js";
+import { EARLIER, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
 import { guessSchoolDays, weekdaysAfter } from "./schoolyear.js";
@@ -69,7 +69,7 @@ export function buildRoster(tables, given) {
     const written = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
     // Excel can export 85% as 0.85.
     const values = (key) => rows.map((r) => number(written(r, key))).filter((n) => n !== null);
-    const shares = new Set(["grade", "earlierGrade", "earlierGrade2", "lastGrade"].filter((key) => values(key).some((n) => n % 1) && values(key).every((n) => n <= 1)));
+    const shares = new Set(["grade", ...EARLIER, "lastGrade"].filter((key) => values(key).some((n) => n % 1) && values(key).every((n) => n <= 1)));
     const get = (row, key) => {
       const text = written(row, key);
       return shares.has(key) && number(text) !== null ? String(Number((number(text) * 100).toFixed(4))) : text;
@@ -116,9 +116,8 @@ export function buildRoster(tables, given) {
       const use = row.noClass ? "none" : useOf(row);
       if (m.lastGrade >= 0) readLastGrade(row, s, get, report, "lastGrade");
       if (use === "last") readLastGrade(row, s, get, report, "grade");
-      if (typeof use === "number") readEarlier(row, s, get, report, "grade", use);
-      if (m.earlierGrade >= 0) readEarlier(row, s, get, report, "earlierGrade", 0);
-      if (m.earlierGrade2 >= 0) readEarlier(row, s, get, report, "earlierGrade2", 1);
+      if (Array.isArray(use)) for (const place of use) readEarlier(row, s, get, report, "grade", place);
+      EARLIER.forEach((key, place) => m[key] >= 0 && readEarlier(row, s, get, report, key, place));
       if (use === "now" && m.grade >= 0) readGrade(row, s, get, report);
       if (use === "year") wholeYear.push([row, s]);
       if (["now", "year", "none"].includes(use)) readAttendance(row, s, get, report, rateScale, absences);
@@ -302,7 +301,7 @@ function daysIntoTerm(students, settings, issues) {
   if (settings.schoolDays) return settings.schoolDays;
   if (!longest || guess === null || longest <= guess + 35) return longest || guess;
   // In spring, many exports count days since August. The shares missed are used as they are.
-  issues.push(`Attendance covers ${longest} school days, more than this semester so far. The list assumes about ${guess} days of the semester have passed. If that is wrong, enter the last day of the term.`);
+  issues.push(`Attendance covers ${longest} school days, more than this ${settings.wholeYear ? "school year" : "semester"} so far. The list assumes about ${guess} days of it have passed. If that is wrong, enter the last day of the term.`);
   return guess;
 }
 
