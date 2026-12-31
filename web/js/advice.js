@@ -1,5 +1,7 @@
 // Turns reason codes into plain words, and suggests a next step.
-// The suggestions are PLACEHOLDERS until the research on what helps is in.
+// The suggestions are PLACEHOLDERS until the research on what helps is in. The one for students
+// far behind follows the federal guide on dropout prevention (see web/README.md), which found
+// moderate evidence for one adult who follows a student closely.
 
 const classes = (n) => `${n} ${n === 1 ? "class" : "classes"}`;
 export const markText = (mark) => (mark === null ? "No grade" : typeof mark === "number" ? `${mark}%` : mark);
@@ -52,19 +54,26 @@ export function missingText(result) {
   return parts.join(" or ");
 }
 
+// For students too far behind for a check-in alone.
+export const BEYOND = "Even much better work from here on would probably not be enough to pass every class.";
+
 export function nextStep(result) {
   const codes = new Set(result.reasons.map((r) => r.code));
-  if (codes.has("failing_courses") && codes.has("missed_days")) {
-    return "Meet with the student and start with attendance. Ask what has been getting in the way of coming to school, then pick one class to catch up in first.";
+  // Two or three days missed are no reason to start with attendance when there are grades to talk about.
+  const absentOften = result.reasons.some((r) => r.code === "missed_days" && r.strength === "strong");
+  if (result.beyond) {
+    return `Plan more than a check-in. Meet with the student, family and teachers${absentOften ? ", starting with what gets in the way of coming to school" : ""}. Choose one adult to follow up every week, and agree on which classes can still be passed and how to make up the others.`;
+  }
+  if (codes.has("failing_courses")) {
+    return absentOften
+      ? "Meet with the student and start with attendance. Ask what has been getting in the way of coming to school, then pick one class to catch up in first."
+      : "Ask the teacher what is behind the grade, such as missing work or test scores. Then agree on one thing the student can finish this week.";
+  }
+  if (codes.has("close_to_failing") && !absentOften) {
+    return "Ask the teacher what would move the grade up, and check in with the student before the next grades are posted.";
   }
   if (codes.has("missed_days")) {
     return "Ask the student what has been getting in the way of coming to school, and whether family should be part of the conversation.";
-  }
-  if (codes.has("failing_courses")) {
-    return "Ask the teacher what is behind the grade, such as missing work or test scores. Then agree on one thing the student can finish this week.";
-  }
-  if (codes.has("close_to_failing")) {
-    return "Ask the teacher what would move the grade up, and check in with the student before the next grades are posted.";
   }
   if (result.reasons.length) return "Look through the records below and check in with the student.";
   if (result.level === "not_enough_data") {

@@ -35,6 +35,11 @@ export function validateRuleset(ruleset) {
   const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
   if (!(share >= 0 && share <= 1)) fail("settings.oneClass.share must be from 0 to 1");
   if (!Number.isFinite(maxNeeded)) fail("settings.oneClass.maxNeeded must be a number");
+  if (!["score", "reach"].includes(ruleset.settings.listFirst)) fail("settings.listFirst must be score or reach");
+  const { points, passesAll, beyond } = ruleset.settings.help ?? {};
+  if (!(points > 0)) fail("settings.help.points must be above 0");
+  if (!(passesAll >= 0)) fail("settings.help.passesAll must be 0 or more");
+  if (!(beyond > 0 && beyond < 1)) fail("settings.help.beyond must be between 0 and 1");
   if (!Array.isArray(ruleset.rules) || ruleset.rules.length === 0) fail("rules are required");
 
   const ids = new Set();
@@ -79,7 +84,8 @@ function applyRule(rule, facts, grade, day) {
 }
 
 /**
- * How urgent a check-in is, from the chance of failing at least one class.
+ * How likely each class is to be failed, as a function of `help`: points added
+ * to the work still to come, 0 for none.
  *
  * Each mark is first moved to where it is likely to end. Early in a term a mark
  * rests on little work, so it is pulled toward the student's usual level: the
@@ -91,19 +97,14 @@ function applyRule(rule, facts, grade, day) {
  *
  * A class with no mark yet is taken to stand at the usual level. It counts for
  * less as the term goes on, because a class still without a mark then is
- * probably not one that gets graded.
+ * probably not one that gets graded. That is its weight.
  *
  * Where marks started over and the ones from before are not known, a mark only
  * rests on the days since then. It is treated like a mark that early in a term.
  *
- * The classes are then combined: the result is -ln(chance of passing them all).
- * A worse record never makes a student less urgent, with one exception: a mark
- * low enough to be a mistake counts for less until someone has checked it.
- *
- * It is for putting students in order. It is not a tested probability. It is
  * null when there is neither a mark nor any history to go on.
  */
-function urgency({ classes, remaining, facts, history }, u) {
+function outlook({ classes, remaining, facts, history }, u) {
   const trusted = classes.filter(({ margin, check }) => margin !== null && !check);
   if (classes.length === 0 || (trusted.length === 0 && history === null)) return null;
   const average = trusted.length === 0 ? history
@@ -112,16 +113,48 @@ function urgency({ classes, remaining, facts, history }, u) {
   const usual = average + u.history * ((history ?? average) - average) - u.failedClass * failed;
   const rate = Math.max(facts.absence_rate.min, 0);
   const strain = Math.sqrt(remaining) * u.absence * Math.max(0, rate - u.absenceFrom);
-  const total = classes.reduce((sum, { margin, check, last, gone }) => {
+  return (help) => classes.map(({ margin, check, last, gone }) => {
     const pull = (1 - gone) / (1 + gone / u.settle);
     const move = u.floor + u.spread * (1 - gone);
     const usualHere = last === null ? usual : usual + u.sameClass * (last - usual);
-    const expected = (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain;
-    // 1.7 makes this curve match a normal one with `move` as its deviation.
-    const chance = (check ? u.doubt : u.sure) / (1 + Math.exp((1.7 * expected) / move));
-    return sum - (margin === null ? pull : 1) * Math.log(1 - chance);
-  }, 0);
-  return Number(total.toFixed(4));
+    const expected = (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain + help * remaining;
+    return {
+      weight: margin === null ? pull : 1,
+      // 1.7 makes this curve match a normal one with `move` as its deviation.
+      chance: (check ? u.doubt : u.sure) / (1 + Math.exp((1.7 * expected) / move)),
+    };
+  });
+}
+
+/** -ln(chance of passing every class). */
+const urgencyOf = (classes) => classes.reduce((sum, { weight, chance }) => sum - weight * Math.log(1 - chance), 0);
+
+/**
+ * Two different questions, both for putting students in order. Neither is a
+ * tested probability.
+ *
+ * score: how likely is the student to fail something? A worse record never
+ * lowers it, with one exception: a mark low enough to be a mistake counts for
+ * less until someone has checked it.
+ *
+ * reach: how much could help still change? It is the number of classes that
+ * some more points on the work still to come would turn from failed to passed,
+ * plus the chance that this is what gets the student through all of them. It is
+ * small for a student who is fine and for one who is too far behind, so a
+ * check-in goes where it can make a difference. Those too far behind for that
+ * are marked `beyond`. They need more than a check-in, and must be shown.
+ */
+function judge(read, { urgency: u, help }) {
+  const at = outlook(read, u);
+  if (at === null) return { score: null, reach: null, beyond: false };
+  const [now, helped] = [at(0), at(help.points)];
+  const [score, after] = [urgencyOf(now), urgencyOf(helped)];
+  const saved = now.reduce((sum, { weight, chance }, i) => sum + weight * (chance - helped[i].chance), 0);
+  return {
+    score: Number(score.toFixed(4)),
+    reach: Number((saved + help.passesAll * (Math.exp(-after) - Math.exp(-score))).toFixed(4)),
+    beyond: 1 - Math.exp(-after) >= help.beyond,
+  };
 }
 
 /** Failing exactly one class, and as far as anyone can tell it can still be passed. */
@@ -158,9 +191,11 @@ function scoreOne(student, context, ruleset) {
     values: Object.assign({}, ...when.map(({ fact }) => read.evidence[fact])),
   }));
   const absences = kept.filter(({ list }) => list === "attendance");
+  const onGrades = kept.length > absences.length;
+  const { score, reach, beyond } = judge(read, ruleset.settings);
 
   return {
-    onGrades: kept.length > absences.length,
+    onGrades,
     onAttendance: absences.length > 0,
     oneClass: failsOnePassable(read, ruleset.settings.oneClass),
     rate: Math.max(read.facts.absence_rate.min, 0),
@@ -172,7 +207,9 @@ function scoreOne(student, context, ruleset) {
       order: null,
       flagged: false,
       keptPlace: false,
-      score: urgency(read, ruleset.settings.urgency),
+      score,
+      reach,
+      beyond: onGrades && beyond,
       // Not a probability until a version has been tested on real outcomes.
       risk: null,
       attendance: { level: levelOf(absences), order: null, flagged: false },
@@ -199,23 +236,25 @@ function rank(entries, valueOf, slotOf, length) {
 }
 
 /**
- * The check-in list: most urgent first, except that at least `share` of the
- * places, counted from the top, go to students failing one class they can
- * still pass. It holds however far down the list a counselor gets, so the list
- * can be cut anywhere. Those already high enough on urgency count toward it.
+ * The check-in list: highest `score` or highest `reach` first, as the rule set
+ * says, and the other one between equals. At least `share` of the places,
+ * counted from the top, go to students failing one class they can still pass.
+ * It holds however far down the list a counselor gets, so the list can be cut
+ * anywhere. Those already high enough count toward it.
  */
-function rankCheckIns(entries, share, length) {
-  const score = (entry) => entry.result.score ?? 0;
-  let waiting = [...entries].sort((a, b) => score(b) - score(a));
+function rankCheckIns(entries, { listFirst, oneClass: { share } }, length) {
+  const then = listFirst === "score" ? "reach" : "score";
+  const compare = ({ result: a }, { result: b }) => (b[listFirst] ?? 0) - (a[listFirst] ?? 0) || (b[then] ?? 0) - (a[then] ?? 0);
+  let waiting = [...entries].sort(compare);
   let placed = 0;
   let oneClass = 0;
   while (waiting.length > 0) {
     // The small addition keeps 0.3 * 10 from landing just under 3.
     const due = oneClass < Math.floor(share * (placed + 1) + 1e-9);
     const next = (due && waiting.find((entry) => entry.oneClass)) || waiting[0];
-    const kept = next !== waiting[0] && score(next) < score(waiting[0]);
+    const kept = next !== waiting[0] && compare(waiting[0], next) !== 0;
     // Exact ties are placed together, as in rank().
-    const group = waiting.filter((entry) => score(entry) === score(next) && (!kept || entry.oneClass));
+    const group = waiting.filter((entry) => compare(entry, next) === 0 && (!kept || entry.oneClass));
     for (const { result } of group) {
       result.order = placed + 1;
       result.flagged = result.order <= length;
@@ -232,8 +271,8 @@ function rankCheckIns(entries, share, length) {
  * Score every student. Results keep the input order.
  *
  * There are two lists. The check-in list holds students with a sign in their
- * grades, now or last semester, most urgent first, with some places kept for
- * students failing just one class. The attendance list holds
+ * grades, now or last semester, in the order the rule set asks for, with some
+ * places kept for students failing just one class. The attendance list holds
  * students missing school, by share of days missed. A student can be on both.
  * Each is cut to context.listLength.
  */
@@ -255,7 +294,7 @@ export function scoreAll(students, context, ruleset) {
   const listLength = chosen ?? Math.ceil(students.length * ruleset.settings.listShare);
 
   const scored = students.map((student) => scoreOne(student, context, ruleset));
-  rankCheckIns(scored.filter((s) => s.onGrades), ruleset.settings.oneClass.share, listLength);
+  rankCheckIns(scored.filter((s) => s.onGrades), ruleset.settings, listLength);
   rank(scored.filter((s) => s.onAttendance), (s) => s.rate, (s) => s.result.attendance, listLength);
 
   return {

@@ -1,5 +1,8 @@
-// How the list would have done on a semester that is over.
+// How well the scoring would have done on a semester that is over.
 // Everything returned is a count or a share, so it can be passed on without passing on a student.
+//
+// What is tested is the prediction, so students are sorted by how likely scoring took them to
+// fail. A week's list uses the same estimates, but also looks at who a check-in can still help.
 
 import { markMargin } from "../scoring/facts.js";
 import { isFailing } from "./changes.js";
@@ -8,6 +11,7 @@ const LISTS = [0.1, 0.2]; // list lengths to look at, as shares of all students
 const SMALLEST_GROUP = 10; // smaller groups are left out, because totals about a few can point to one
 const FEWEST = 10; // students who failed, and who did not, before the two lists are compared
 const CHANCES = [0.1, 0.25, 0.5, 0.75, 1];
+export const NARROW = 5; // points below passing. Someone this close in every class they failed was still in reach.
 
 // What a counselor can do without this tool: most failing classes first, then the lowest mark.
 function mostFailing(courses, passingMark) {
@@ -15,13 +19,21 @@ function mostFailing(courses, passingMark) {
   return margins.length ? margins.filter((m) => m < 0).length * 1000 - Math.min(...margins) : -Infinity;
 }
 
-// How many of the first `length` students failed. Students tied at the cut count in part.
-function failedInFirst(rows, value, length) {
+// true when a student failed something, but nothing by more than NARROW points. A letter does not
+// say by how much, so then it is null.
+function failedNarrowly(marks, passingMark) {
+  const failing = marks.map((m) => markMargin(m, passingMark)).filter((m) => m !== null && m.margin < 0);
+  if (failing.some((m) => m.percent === null)) return null;
+  return failing.length > 0 && failing.every((m) => m.margin >= -NARROW);
+}
+
+// How many of the first `length` students `test` holds for. Students tied at the cut count in part.
+function inFirst(rows, value, length, test = (r) => r.failed) {
   const cut = [...rows].sort((a, b) => value(b) - value(a))[length - 1];
   const above = rows.filter((r) => value(r) > value(cut));
   const tied = rows.filter((r) => value(r) === value(cut));
-  const failed = (list) => list.filter((r) => r.failed).length;
-  return failed(above) + ((length - above.length) * failed(tied)) / tied.length;
+  const count = (list) => list.filter(test).length;
+  return count(above) + ((length - above.length) * count(tied)) / tied.length;
 }
 
 // For each student who failed, the share of the others ranked below them, and the reverse.
@@ -54,16 +66,30 @@ export function backtest({ students, settings }, scored, finals) {
   const rows = students.flatMap(({ studentId, gradeLevel, courses }, i) => {
     const final = ended.get(studentId);
     if (!final?.length) return [];
-    const { score, order, reasons } = scored.results[i];
-    return [{ gradeLevel, failed: final.some((c) => isFailing(c.mark, passingMark)), urgency: score ?? -Infinity, order, sign: reasons.length > 0, simple: mostFailing(courses, passingMark) }];
+    const { score, reach, beyond, order, reasons } = scored.results[i];
+    return [{
+      gradeLevel,
+      failed: final.some((c) => isFailing(c.mark, passingMark)),
+      narrow: failedNarrowly(final.map((c) => c.mark), passingMark),
+      urgency: score ?? -Infinity,
+      reach: reach ?? -Infinity,
+      beyond,
+      listed: order !== null,
+      sign: reasons.length > 0,
+      simple: mostFailing(courses, passingMark),
+    }];
   });
 
-  const listed = rows.filter((r) => r.order !== null).length;
+  const listed = rows.filter((r) => r.listed).length;
   const lengths = [...new Set(LISTS.map((share) => Math.min(listed, Math.ceil(share * rows.length))))].filter((n) => n > 0);
-  const byOrder = (r) => (r.order === null ? -Infinity : -r.order);
+  const byUrgency = (r) => (r.listed ? r.urgency : -Infinity);
+  const byReach = (r) => (r.listed ? r.reach : -Infinity);
+  const bySimple = (r) => r.simple;
+  const narrowly = (value) => inFirst(rows, value, lengths[0], (r) => r.narrow);
   const failed = rows.filter((r) => r.failed);
+  const beyond = rows.filter((r) => r.beyond);
   const longest = lengths.at(-1) ?? 0;
-  const inLongest = new Set([...rows].sort((a, b) => byOrder(b) - byOrder(a)).slice(0, longest));
+  const inLongest = new Set([...rows].sort((a, b) => byUrgency(b) - byUrgency(a)).slice(0, longest));
   const levels = [...new Set(rows.map((r) => r.gradeLevel).filter(Boolean))].sort((a, b) => a - b);
   const big = (g) => g.students >= SMALLEST_GROUP;
 
@@ -73,12 +99,18 @@ export function backtest({ students, settings }, scored, finals) {
     failed: failed.length,
     unmatched: students.length - rows.length,
     noSign: failed.filter((r) => !r.sign).length,
-    lists: lengths.map((length) => ({ length, list: failedInFirst(rows, byOrder, length), simple: failedInFirst(rows, (r) => r.simple, length) })),
+    lists: lengths.map((length) => ({ length, list: inFirst(rows, byUrgency, length), simple: inFirst(rows, bySimple, length) })),
     order: compareOrder(rows),
     byGrade: levels
       .map((level) => rows.filter((r) => r.gradeLevel === level))
       .map((group) => ({ level: group[0].gradeLevel, students: group.length, failed: group.filter((r) => r.failed).length, caught: group.filter((r) => r.failed && inLongest.has(r)).length }))
       .filter(big),
+    // Do the students a check-in is said to be able to help come close to passing in the end, and
+    // do those said to need more than one fail? Neither has been tested at a US school.
+    narrow: lengths[0] >= SMALLEST_GROUP && rows.every((r) => r.narrow !== null)
+      ? { length: lengths[0], failed: inFirst(rows, byReach, lengths[0]), reach: narrowly(byReach), list: narrowly(byUrgency), simple: narrowly(bySimple) }
+      : null,
+    beyond: beyond.length >= SMALLEST_GROUP ? { students: beyond.length, failed: beyond.filter((r) => r.failed).length } : null,
     // Scoring's own chance of failing a class, against what happened. It is never shown for one
     // student, and these totals are what it would take to change that.
     chances: CHANCES.map((to, i) => {
@@ -101,12 +133,17 @@ export function backtestText(result, { recordsDate, schoolDays, termDays, passin
   const r = result;
   const points = (x) => Math.round(x * 1000) / 10;
   const lines = [
-    "The check-in list on a past semester",
+    "Check-in scoring on a past semester",
     `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school days into a term of ${termDays ?? 90}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
     `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.`,
-    ...r.lists.map((l) => `First ${l.length} students: ${Math.round(l.list)} failed a class. With the most Fs first: ${Math.round(l.simple)}.`),
+    ...r.lists.map((l) => `First ${l.length} students by chance of failing: ${Math.round(l.list)} failed a class. With the most Fs first: ${Math.round(l.simple)}.`),
   ];
   if (r.order) lines.push(`A student who failed ranked above one who did not: ${points(r.order.list)}%. With the most Fs first: ${points(r.order.simple)}%. Margin of error on the difference: ${points(r.order.margin)}.`);
+  if (r.narrow) {
+    const { length, failed, reach, list, simple } = Object.fromEntries(Object.entries(r.narrow).map(([key, n]) => [key, Math.round(n)]));
+    lines.push(`First ${length} students by what a check-in could change: ${failed} failed a class. Failed by ${NARROW} points or less in every class they failed: ${reach}, against ${list} of the first ${length} by chance of failing and ${simple} with the most Fs first.`);
+  }
+  if (r.beyond) lines.push(`Marked as likely to need more than a check-in: ${r.beyond.students}, of whom ${r.beyond.failed} failed a class.`);
   for (const g of r.byGrade) lines.push(`Grade ${g.level}: ${g.students} students, ${g.failed} failed, ${g.caught} of them in the first ${r.lists.at(-1)?.length ?? 0}.`);
   if (r.chances.length) lines.push(`Failed, by the scoring's own estimate: ${r.chances.map((c) => `${whole(c.from)} to ${whole(c.to)}: ${c.failed} of ${c.students}`).join(", ")}.`);
   return [...lines, `Totals only. Groups under ${SMALLEST_GROUP} students are left out.`].join("\n");
