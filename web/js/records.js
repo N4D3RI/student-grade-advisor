@@ -6,7 +6,8 @@ import { FileProblem } from "./csv.js";
 import { forScoring } from "./roster.js";
 
 export const FORMAT = "student-grade-advisor-work";
-export const FORMAT_VERSION = 1;
+// Version 1 repeated the rules in every prediction, which made files too large to open again.
+export const FORMAT_VERSION = 2;
 
 export const HELP_KINDS = {
   talked: "Talked with the student",
@@ -154,7 +155,19 @@ export function addOutcome(records, { studentId, term, termEnds, result, courses
 }
 
 export function toWorkFile({ roster, records, sample, perWeek }) {
-  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, perWeek, roster, records });
+  // Each set of rules is written once, and predictions give its position in the list.
+  const rules = [];
+  const position = new Map();
+  const place = (set) => {
+    if (!position.has(set)) {
+      const text = JSON.stringify(set);
+      const same = rules.findIndex((r) => JSON.stringify(r) === text);
+      position.set(set, same >= 0 ? same : rules.push(set) - 1);
+    }
+    return position.get(set);
+  };
+  const lean = records.map((r) => (r.type === "prediction" ? { ...r, rules: place(r.rules) } : r));
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, perWeek, roster, rules, records: lean });
 }
 
 export function fromWorkFile(text) {
@@ -165,9 +178,14 @@ export function fromWorkFile(text) {
     throw new FileProblem("This saved work file is damaged and could not be opened.");
   }
   if (data?.format !== FORMAT) throw new FileProblem("This is not a work file saved from this site.");
-  if (data.formatVersion !== FORMAT_VERSION) throw new FileProblem("This work file was saved by a different version of the site and cannot be opened here.");
+  if (data.formatVersion !== FORMAT_VERSION && data.formatVersion !== 1) throw new FileProblem("This work file was saved by a different version of the site and cannot be opened here.");
   if (!validRoster(data.roster) || !Array.isArray(data.records) || !data.records.every(validRecord)) {
     throw new FileProblem("This saved work file is damaged and could not be opened.");
+  }
+  for (const r of data.records) {
+    if (typeof r.rules !== "number") continue;
+    r.rules = data.rules?.[r.rules];
+    if (!r.rules) throw new FileProblem("This saved work file is damaged and could not be opened.");
   }
   return { roster: data.roster, records: data.records, sample: data.sample === true, perWeek: validPerWeek(data.perWeek) ? data.perWeek : PER_WEEK };
 }
@@ -183,7 +201,7 @@ function validRoster(r) {
   return (
     text(s?.term, s?.termEnds, s?.recordsDate) &&
     Number.isFinite(s.passingMark) &&
-    numberOrNull(s.schoolDays) &&
+    numberOrNull(s.schoolDays, s.termDays ?? null) &&
     typeof r.has?.grades === "boolean" &&
     typeof r.has.attendance === "boolean" &&
     Array.isArray(r.issues) &&

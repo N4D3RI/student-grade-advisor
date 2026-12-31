@@ -9,7 +9,7 @@ import { allChanges, compare } from "../js/changes.js";
 import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
-import { buildRoster, forScoring } from "../js/roster.js";
+import { buildRoster, forScoring, weekdaysAfter } from "../js/roster.js";
 import { sampleFiles } from "../js/sample.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
@@ -38,6 +38,9 @@ test("columns: Grade is a year or a mark depending on its values", () => {
   assert.equal(guessMapping(["Grade"], rows("9", "10", "12th")).gradeLevel, 0);
   assert.equal(guessMapping(["Grade"], rows("9", "88")).grade, 0);
   assert.equal(guessMapping(["Grade"], rows("B+", "A")).grade, 0);
+  const both = ["B+", "88"].map((_, i) => ({ cells: [["B+", "D"][i], ["88%", "61.5"][i]] }));
+  assert.equal(guessMapping(["Letter Grade", "Percent"], both).grade, 1, "percentages say more than letters");
+  assert.equal(guessMapping(["Percent", "Letter Grade"], both.map((r) => ({ cells: r.cells.toReversed() }))).grade, 0);
 });
 
 test("columns: finds the header under a title row, and asks for what is missing", () => {
@@ -62,6 +65,31 @@ test("roster: unreadable values become unknown and are reported, never 0", () =>
   assert.deepEqual(r.students.map((s) => s.courses[0].mark), [null, null, null, 0]);
   assert.deepEqual(r.students.map((s) => s.daysAbsent), [null, null, null, 0]);
   assert.equal(r.issues.length, 4);
+});
+
+test("roster: zeros in a class nobody has graded yet are not grades", () => {
+  const file = (...marks) => read(`ID,Course,Score\n${marks.map((m, i) => `${i},Art,${m}\n${i},Math,80`).join("\n")}`);
+  const art = (r) => r.students.map((s) => s.courses[0].mark);
+  const empty = file(0, 0, 0, 0, 90, "");
+  assert.deepEqual(art(empty), [null, null, null, null, 90, null]);
+  assert.match(empty.issues[0], /Art: 4 of 5 students have a 0/);
+  assert.deepEqual(art(file(0, 0, 0, 80, 85, 90)), [0, 0, 0, 80, 85, 90], "half of a class may be real");
+  assert.deepEqual(art(file(0, 0, 0, 90)), [0, 0, 0, 90], "too few students to tell");
+});
+
+test("roster: a class passed, left or never graded is not counted, and an incomplete one is unknown", () => {
+  const r = read("ID,Course,Score\n1,Art,W\n1,Lunch,NG\n1,Yearbook,P\n1,Math,80\n1,PE,INC");
+  assert.deepEqual(r.students[0].courses, [{ name: "Math", mark: 80 }, { name: "PE", mark: null }]);
+});
+
+test("roster: the length of the term comes from the date it ends", () => {
+  assert.equal(weekdaysAfter("2026-12-04", "2026-12-07"), 1, "Friday to Monday");
+  assert.equal(weekdaysAfter("2026-12-01", "2026-12-15"), 10);
+  assert.deepEqual([weekdaysAfter("2026-12-01", "2026-12-01"), weekdaysAfter("2026-12-01", "2026-11-01")], [0, 0]);
+  const days = (more) => read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,50,0,45", { ...SETTINGS, ...more }).settings.termDays;
+  assert.equal(days({ termEnds: "2026-12-21" }), 59);
+  assert.equal(days({ termEnds: "" }), null);
+  assert.equal(days({ termEnds: "2026-11-01" }), 45, "already over");
 });
 
 test("roster: refuses a 4 point scale, reports repeats and shared IDs", () => {
@@ -232,9 +260,26 @@ test("records: a work file survives saving and opening, and damaged ones are ref
 
   assert.throws(() => log.fromWorkFile("{"), /damaged/);
   assert.throws(() => log.fromWorkFile("null"), /not a work file/);
-  assert.throws(() => log.fromWorkFile(saved.replace('"formatVersion":1', '"formatVersion":2')), /different version/);
+  assert.throws(() => log.fromWorkFile(saved.replace('"formatVersion":2', '"formatVersion":3')), /different version/);
+  assert.throws(() => log.fromWorkFile(saved.replace('"rules":0', '"rules":7')), /damaged/);
   assert.throws(() => log.fromWorkFile(saved.replace('"talked"', '"constructor"')), /damaged/);
   assert.throws(() => log.fromWorkFile(saved.replace('"name":"Ana"', '"name":{}')), /damaged/);
+});
+
+test("records: the rules are saved once, and files that repeat them still open", () => {
+  const records = [];
+  for (const [mark, date] of [[40, "2026-11-02"], [45, "2026-12-01"]]) {
+    const r = read(`ID,Course,Score\n1,Art,${mark}\n2,Art,90`, { ...SETTINGS, recordsDate: date });
+    log.addPredictions(records, r, score(r));
+  }
+  const roster = read("ID,Course,Score\n1,Art,45\n2,Art,90");
+  const saved = log.toWorkFile({ roster, records, sample: false, perWeek: 10 });
+  assert.equal(records.length, 4);
+  assert.equal(saved.split('"failing_now"').length - 1, 1);
+  assert.deepEqual(log.fromWorkFile(saved).records, records);
+  assert.equal(log.toWorkFile(log.fromWorkFile(saved)).length, saved.length, "and once more after opening it");
+  const old = JSON.stringify({ ...JSON.parse(saved), formatVersion: 1, rules: undefined, records });
+  assert.deepEqual(log.fromWorkFile(old).records, records);
 });
 
 test("sample: made-up files match the generator and cover every level", () => {
