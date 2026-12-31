@@ -1,0 +1,54 @@
+// Turns reason codes into plain words, and suggests a next step.
+// The suggestions are PLACEHOLDERS until the research on what helps is in.
+
+const classes = (n) => `${n} ${n === 1 ? "class" : "classes"}`;
+export const markText = (mark) => (mark === null ? "No grade" : typeof mark === "number" ? `${mark}%` : mark);
+const list = (courses) => courses.map((c) => `${c.name} (${markText(c.mark)})`).join(", ");
+
+export function absenceText({ rate, daysAbsent, daysEnrolled }) {
+  if (rate === null) return "No attendance in these records";
+  const percent = `${Math.round(rate * 1000) / 10}%`;
+  return daysAbsent === null ? `Missed ${percent} of school days` : `Missed ${daysAbsent} of ${daysEnrolled} school days (${percent})`;
+}
+
+const WORDING = {
+  failing_courses: (v) => `Failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
+  missed_days: absenceText,
+  close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
+  low_start: (v) => `Last year: ${v.gpa} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
+};
+
+export const reasonText = (reason) =>
+  Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values) : "Another warning sign in these records";
+
+// For example "attendance or a grade in Art".
+export function missingText(result) {
+  const { missing } = result;
+  const ungraded = missing.filter((m) => m.course).map((m) => m.course);
+  const parts = [];
+  if (missing.some((m) => /absen|attend|enrolled|schoolDays/i.test(m.field) && !m.field.startsWith("prior"))) parts.push("attendance");
+  if (ungraded.length) parts.push(`grade in ${ungraded.join(", ")}`);
+  else if (missing.some((m) => m.field === "courses")) parts.push("class grades");
+  return parts.join(" or ");
+}
+
+export function nextStep(result) {
+  const codes = new Set(result.reasons.map((r) => r.code));
+  if (codes.has("failing_courses") && codes.has("missed_days")) {
+    return "Meet with the student and start with attendance. Ask what has been getting in the way of coming to school, then pick one class to catch up in first.";
+  }
+  if (codes.has("missed_days")) {
+    return "Ask the student what has been getting in the way of coming to school, and whether family should be part of the conversation.";
+  }
+  if (codes.has("failing_courses")) {
+    return "Ask the teacher what is behind the grade, such as missing work or test scores. Then agree on one thing the student can finish this week.";
+  }
+  if (codes.has("close_to_failing")) {
+    return "Ask the teacher what would move the grade up, and check in with the student before the next grades are posted.";
+  }
+  if (result.flagged) return "Look through the records below and check in with the student.";
+  if (result.level === "not_enough_data") {
+    return `Find out why there is no usable ${missingText(result)} for this student. New or transferring students are often missing from exports.`;
+  }
+  return "Nothing in these records calls for a check-in. You may know something they do not show.";
+}

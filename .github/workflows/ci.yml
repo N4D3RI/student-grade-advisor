@@ -52,6 +52,20 @@ jobs:
         run: npm test
         working-directory: web/scoring
 
+  website:
+    name: Counselor website tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Test
+        run: npm test
+        working-directory: web
+
   pipeline:
     name: Reproduce the pipeline
     runs-on: ubuntu-latest

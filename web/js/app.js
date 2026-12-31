@@ -1,0 +1,431 @@
+// The pages: start, check the columns, the list, one student.
+// Text from files only ever enters the page as text, never as HTML.
+
+import { absenceText, markText, missingText, nextStep, reasonText } from "./advice.js";
+import { FIELDS, mappingProblems, needsSchoolDays, readTable } from "./columns.js";
+import { FileProblem, decode } from "./csv.js";
+import * as log from "./records.js";
+import { absenceRate, buildRoster, forScoring } from "./roster.js";
+import { sampleFiles } from "./sample.js";
+import { RULESET } from "../scoring/rules.js";
+import { scoreAll } from "../scoring/score.js";
+
+const LEVELS = [
+  ["strong_signs", "Check in first"],
+  ["some_signs", "Keep an eye on"],
+  ["not_enough_data", "Not enough information"],
+  ["no_signs", "No signs in these records"],
+];
+const LARGEST_FILE = 20 * 1024 * 1024;
+
+const start = () => ({ roster: null, records: [], results: new Map(), scorer: null, sample: false, unsaved: false, search: "", gradeLevel: "" });
+let state = start();
+// Files waiting on the column check. They replace nothing until that page is confirmed.
+let pending = null;
+
+const $ = (id) => document.getElementById(id);
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key in el) el[key] = value;
+    else el.setAttribute(key, value);
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return el;
+}
+
+const field = (label, control, className = "") => h("label", { className }, label, control);
+const select = (props, options, value) =>
+  h("select", props, options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(value) }, text)));
+const button = (text, onclick, className = "") => h("button", { type: "button", onclick, className }, text);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+// Results are matched to predictions by term, so the suggested name has to change each semester.
+const termOf = (iso) => `${Number(iso.slice(5, 7)) >= 8 ? "Fall" : "Spring"} ${iso.slice(0, 4)}`;
+const niceDate = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+
+let statusTimer;
+function say(message) {
+  $("status").textContent = message;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => ($("status").textContent = ""), 5000);
+}
+
+// ---- Moving between pages. The address never changes, so no student ID reaches browser history.
+
+function show(view, { push = true, keepPlace = false } = {}) {
+  if (push) history.pushState({ view }, "");
+  const scroll = scrollY;
+  const page = view.page === "student" ? studentPage(view.index) : view.page === "list" ? listPage() : view.page === "check" ? checkPage() : startPage();
+  $("main").replaceChildren(...page.filter(Boolean));
+  drawHeader();
+  if (keepPlace) return scrollTo(0, scroll);
+  scrollTo(0, 0);
+  const title = $("main").querySelector("h1");
+  title.tabIndex = -1;
+  title.focus();
+}
+
+addEventListener("popstate", (event) => {
+  let view = event.state?.view ?? { page: "start" };
+  if (view.page === "check" && !pending) view = { page: "list" };
+  if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "list" };
+  if (view.page === "list" && !state.roster) view = { page: "start" };
+  show(view, { push: false });
+});
+
+addEventListener("beforeunload", (event) => {
+  if (state.unsaved) event.preventDefault();
+});
+
+function drawHeader() {
+  $("top").hidden = !state.roster;
+  if (!state.roster) return;
+  const { term, recordsDate } = state.roster.settings;
+  $("where").textContent = `${state.sample ? "Made-up students" : term}, records from ${niceDate(recordsDate)}${state.unsaved ? ". Changes not saved" : ""}`;
+  $("actions").replaceChildren(button("Save my work", save), filePicker("Open newer records"), button("Close", close));
+}
+
+// ---- Opening, saving and closing
+
+function filePicker(text, className = "") {
+  const input = h("input", {
+    type: "file",
+    multiple: true,
+    accept: ".csv,.tsv,.txt,.json,.xlsx",
+    onchange: () => {
+      open([...input.files]);
+      input.value = "";
+    },
+  });
+  return h("label", { className: `file ${className}` }, text, input);
+}
+
+function problem(error) {
+  if (!(error instanceof FileProblem)) console.error(error);
+  const message = error instanceof FileProblem ? error.message : "Something went wrong while reading this file. Nothing was changed.";
+  $("main").querySelector(".notice.error")?.remove();
+  $("main").querySelector("h1").after(h("div", { className: "notice error", role: "alert" }, h("p", {}, message)));
+  scrollTo(0, 0);
+}
+
+async function open(files) {
+  if (!files.length) return;
+  try {
+    for (const f of files) if (f.size > LARGEST_FILE) throw new FileProblem(`${f.name} is larger than 20 MB, which is more than this version can read.`);
+    const texts = await Promise.all(files.map(async (f) => ({ name: f.name, text: decode(new Uint8Array(await f.arrayBuffer())) })));
+    const saved = texts.filter((t) => t.name.toLowerCase().endsWith(".json"));
+    if (saved.length) {
+      if (texts.length > 1) throw new FileProblem("Open a saved work file by itself.");
+      if (state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work before opening another work file.");
+      openWork(saved[0].text);
+    } else {
+      check(texts, false);
+    }
+  } catch (error) {
+    problem(error);
+  }
+}
+
+function openWork(text) {
+  const work = log.fromWorkFile(text);
+  state = { ...start(), ...work };
+  // Adds nothing unless the rules have changed since the file was saved.
+  log.addPredictions(state.records, state.roster, score());
+  show({ page: "list" });
+}
+
+function check(texts, sample) {
+  const before = !sample && !state.sample ? state.roster?.settings : null;
+  const sameTerm = before && (before.termEnds ? before.termEnds >= today() : termOf(before.recordsDate) === termOf(today()));
+  pending = {
+    sample,
+    tables: texts.map((t) => readTable(t.name, t.text)),
+    settings: { term: sameTerm ? before.term : termOf(today()), termEnds: sameTerm ? before.termEnds : "", recordsDate: today(), passingMark: before?.passingMark ?? 60, schoolDays: null },
+  };
+  show({ page: "check" });
+}
+
+function score() {
+  const { students, settings } = state.roster;
+  const context = { recordsDate: settings.recordsDate, schoolDaysElapsed: settings.schoolDays, passingPercent: settings.passingMark };
+  const scored = scoreAll(students.map(forScoring), context, RULESET);
+  state.scorer = scored.scorer;
+  state.results = new Map(scored.results.map((r) => [r.studentId, r]));
+  return scored;
+}
+
+function save() {
+  const url = URL.createObjectURL(new Blob([log.toWorkFile(state)], { type: "application/json" }));
+  h("a", { href: url, download: `${state.sample ? "made-up-" : ""}check-ins-${today()}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  state.unsaved = false;
+  drawHeader();
+  say("Your work file is in your downloads. It holds student records, so keep it somewhere your school allows.");
+}
+
+function close() {
+  const leave = () => {
+    state = start();
+    pending = null;
+    show({ page: "start" });
+  };
+  if (!state.unsaved) return leave();
+  $("actions").replaceChildren(h("span", {}, "Close without saving?"), button("Close", leave), button("Go back", drawHeader));
+  $("actions").querySelector("button:last-child").focus();
+}
+
+function changed(message, index) {
+  state.unsaved = true;
+  show({ page: "student", index }, { push: false, keepPlace: true });
+  say(message);
+}
+
+// ---- Pages
+
+function startPage() {
+  const drop = h(
+    "div",
+    { id: "drop" },
+    h("h1", {}, "Know which students to check in with first"),
+    h("p", {}, "Open the grades and attendance files you export from your student information system. You get a short list of students who may fail a class this semester, the reasons for each name, and a next step."),
+    h("div", { className: "row" }, filePicker("Open files", "main"), button("Try it with made-up students", () => check(sampleFiles(), true))),
+    h("p", { className: "soft" }, "You can choose more than one file at once, or drop them here. Files must be CSV. To carry on from last time, open the work file you saved."),
+    h("h2", {}, "Student records stay on this computer"),
+    h("p", {}, "Files are read inside your browser and are not sent anywhere. Nothing is kept after you close the page unless you save it yourself. Check with your school before using real records."),
+  );
+  return [drop];
+}
+
+// The whole window accepts a drop, so a near miss does not make the browser open the file.
+for (const type of ["dragover", "dragleave", "drop"]) {
+  addEventListener(type, (event) => {
+    event.preventDefault();
+    $("drop")?.classList.toggle("over", type === "dragover");
+    if (type === "drop") open([...event.dataTransfer.files]);
+  });
+}
+
+function checkPage() {
+  const { tables, settings } = pending;
+
+  const columns = tables.map((table) => {
+    const options = [[-1, "Not in this file"], ...table.headers.map((name, i) => [i, name])];
+    const example = (i) => (i >= 0 ? (table.rows.find((r) => r.cells[i])?.cells[i] ?? "empty") : "");
+    const chooser = ({ key, label }) => {
+      const hint = h("span", { className: "small soft" });
+      const update = () => (hint.textContent = table.mapping[key] >= 0 ? `For example: ${example(table.mapping[key])}` : "\u00a0");
+      const control = select(
+        {
+          onchange: (e) => {
+            table.mapping[key] = Number(e.target.value);
+            update();
+            days.hidden = !needsSchoolDays(tables);
+          },
+        },
+        options,
+        table.mapping[key],
+      );
+      update();
+      return h("div", {}, field(label, control), hint);
+    };
+    const found = FIELDS.filter((f) => table.mapping[f.key] >= 0);
+    const rest = FIELDS.filter((f) => table.mapping[f.key] < 0);
+    return [
+      h("h2", {}, table.name, h("span", { className: "count" }, `, ${plural(table.rows.length, "row")}`)),
+      h("div", { className: "fields" }, found.map(chooser)),
+      rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.map(chooser))),
+    ];
+  });
+
+  const input = (key, props) => h("input", { value: settings[key] ?? "", ...props, oninput: (e) => (settings[key] = props.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value.trim()) });
+  const days = field("School days so far", input("schoolDays", { type: "number", min: 1, max: 366 }));
+  days.hidden = !needsSchoolDays(tables);
+
+  const confirm = () => {
+    try {
+      const problems = mappingProblems(tables, settings);
+      if (!settings.recordsDate) problems.push("Enter the date the records are from.");
+      if (!settings.term) problems.push("Enter the semester or term.");
+      if (!(settings.passingMark > 0 && settings.passingMark <= 100)) problems.push("Enter a lowest passing grade from 1 to 100.");
+      if (problems.length) throw new FileProblem(problems.join(" "));
+      if (!needsSchoolDays(tables)) settings.schoolDays = null;
+      const roster = buildRoster(tables, settings);
+      // Made-up and real students never share one work file.
+      const mixing = pending.sample !== state.sample;
+      if (mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
+      const records = mixing ? [] : state.records;
+      state = { ...start(), roster, records, sample: pending.sample, unsaved: state.unsaved };
+      log.addPredictions(state.records, roster, score());
+      pending = null;
+      show({ page: "list" });
+    } catch (error) {
+      problem(error);
+    }
+  };
+
+  return [
+    h("h1", {}, "Check that this is right"),
+    h("p", {}, "These columns were matched for you. Change any that are wrong."),
+    ...columns.flat(),
+    h("h2", {}, "About these records"),
+    h(
+      "div",
+      { className: "fields" },
+      field("Records are from", input("recordsDate", { type: "date" })),
+      field("Lowest passing grade (%)", input("passingMark", { type: "number", min: 1, max: 100 })),
+      field("Semester or term", input("term", { type: "text", maxLength: 60 })),
+      field("Term ends (optional)", input("termEnds", { type: "date" })),
+      days,
+    ),
+    h("div", { className: "row" }, button("Show my list", confirm, "main"), button("Cancel", () => {
+      pending = null;
+      show({ page: state.roster ? "list" : "start" });
+    })),
+  ];
+}
+
+const trialNotice = () =>
+  state.scorer.status !== "active" &&
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They draw on published research but have not been tested on real student records, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+
+function listPage() {
+  const { students, settings, issues, has } = state.roster;
+  const levels = [...new Set(students.map((s) => s.gradeLevel).filter(Boolean))].sort((a, b) => a - b);
+  const groups = h("div", {});
+
+  const draw = () => {
+    const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = students
+      .map((student, index) => ({ student, index, result: state.results.get(student.studentId) }))
+      .filter(({ student: s }) => (!state.gradeLevel || s.gradeLevel === Number(state.gradeLevel)) && words.every((w) => `${s.name} ${s.studentId}`.toLowerCase().includes(w)))
+      .sort((a, b) => (a.result.order ?? 0) - (b.result.order ?? 0) || a.student.name.localeCompare(b.student.name));
+    groups.replaceChildren(
+      ...LEVELS.map(([level, title]) => {
+        const members = shown.filter((x) => x.result.level === level);
+        if (!members.length) return "";
+        const open = level === "strong_signs" || level === "some_signs" || words.length > 0;
+        return h("details", { className: "group", open }, h("summary", {}, h("h2", {}, title, h("span", { className: "count" }, ` ${members.length}`))), h("ul", { className: "students" }, members.map(studentRow)));
+      }),
+      shown.length ? "" : h("p", { className: "soft" }, "No students match."),
+    );
+  };
+
+  const studentRow = ({ student, index, result }) => {
+    const last = log.helpFor(state.records, student.studentId)[0];
+    const why = result.reasons.map(reasonText);
+    if (missingText(result)) why.push(`No usable ${missingText(result)}`);
+    return h(
+      "li",
+      {},
+      h(
+        "button",
+        { type: "button", onclick: () => show({ page: "student", index }) },
+        h("span", {}, h("span", { className: "name" }, student.name), student.gradeLevel && h("span", { className: "small soft" }, `Grade ${student.gradeLevel}`)),
+        h("span", {}, why.map((w) => h("span", {}, w)), last && h("span", { className: "small soft" }, `${log.HELP_KINDS[last.kind]}, ${niceDate(last.startedOn)}`)),
+      ),
+    );
+  };
+
+  draw();
+  const first = [...state.results.values()].filter((r) => r.level === "strong_signs").length;
+  const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
+  return [
+    h("h1", {}, first ? `${plural(first, "student")} to check in with first` : "No one stands out in these records"),
+    h("p", { className: "soft" }, `From ${plural(students.length, "student")}. A grade below ${settings.passingMark}% counts as failing.`),
+    trialNotice(),
+    absent && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
+    issues.length > 0 &&
+      h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`)),
+    h(
+      "div",
+      { className: "fields" },
+      field("Find a student", h("input", { type: "search", value: state.search, oninput: (e) => { state.search = e.target.value; draw(); } })),
+      levels.length > 1 && field("Grade level", select({ onchange: (e) => { state.gradeLevel = e.target.value; draw(); } }, [["", "All"], ...levels.map((l) => [l, l])], state.gradeLevel)),
+    ),
+    groups,
+  ];
+}
+
+function studentPage(index) {
+  const student = state.roster.students[index];
+  const { studentId } = student;
+  const { settings } = state.roster;
+  const { term, termEnds } = settings;
+  const result = state.results.get(studentId);
+  const prediction = log.predictionFor(state.records, studentId, term);
+  log.markShown(prediction);
+
+  const review = prediction && log.reviewFor(state.records, prediction.id)?.verdict;
+  const verdicts = result.flagged ? ["agree", "already_known", "not_a_concern"] : ["agree", "missed_student"];
+  const help = log.helpFor(state.records, studentId);
+  const outcome = log.outcomeFor(state.records, studentId, term);
+
+  const kind = select({ onchange: () => (statusField.hidden = kind.value === "none") }, Object.entries(log.HELP_KINDS));
+  const status = select({}, Object.entries(log.HELP_STATUS));
+  const statusField = field("Status", status);
+  const date = h("input", { type: "date", value: today(), required: true });
+  const note = h("input", { type: "text", maxLength: 500 });
+  const addHelp = (event) => {
+    event.preventDefault();
+    log.addHelp(state.records, { studentId, term, startedOn: date.value, kind: kind.value, status: status.value, note: note.value.trim() });
+    changed("Added.", index);
+  };
+
+  const ended = select({ required: true, onchange: () => (counts.hidden = ended.value !== "failed_any") }, [["", "Choose"], ...Object.entries(log.RESULTS)], outcome?.result ?? "");
+  const failed = h("input", { type: "number", min: 1, max: 20, value: outcome?.coursesFailed ?? "" });
+  const taken = h("input", { type: "number", min: 1, max: 20, value: outcome?.coursesTaken ?? "" });
+  const counts = h("div", { className: "wide fields" }, field("Classes failed (optional)", failed), field("Classes taken (optional)", taken));
+  counts.hidden = ended.value !== "failed_any";
+  const addOutcome = (event) => {
+    event.preventDefault();
+    const count = (el) => (counts.hidden || el.value === "" ? null : Number(el.value));
+    failed.setCustomValidity(count(failed) !== null && count(taken) !== null && count(failed) > count(taken) ? "This is more than the classes taken." : "");
+    if (!failed.reportValidity()) return;
+    log.addOutcome(state.records, { studentId, term, termEnds, result: ended.value, coursesFailed: ended.value === "passed_all" ? 0 : count(failed), coursesTaken: count(taken) });
+    changed("Result recorded.", index);
+  };
+  failed.oninput = taken.oninput = () => failed.setCustomValidity("");
+
+  const daysEnrolled = student.daysEnrolled ?? settings.schoolDays;
+  return [
+    button("Back to the list", () => show({ page: "list" }), "link"),
+    h("h1", {}, student.name),
+    h("p", { className: "soft" }, [student.gradeLevel && `Grade ${student.gradeLevel}`, `ID ${studentId}`, LEVELS.find(([l]) => l === result.level)[1]].filter(Boolean).join(", ")),
+    trialNotice(),
+    h("h2", {}, "Why"),
+    result.reasons.length
+      ? h("ul", {}, result.reasons.map((r) => h("li", {}, reasonText(r))))
+      : h("p", {}, result.level === "no_signs" ? "No warning signs in these records." : "There is not enough here to say."),
+    missingText(result) && h("p", { className: "soft" }, `No usable ${missingText(result)} in these records.`),
+    h("h2", {}, "Suggested next step"),
+    h("p", { className: "step" }, nextStep(result)),
+    h("h2", {}, "Does this match what you know?"),
+    h("div", { className: "row" }, verdicts.map((v) => {
+      const b = button(log.VERDICTS[v], () => {
+        log.addReview(state.records, { studentId, term, verdict: v });
+        changed("Thank you. Recorded.", index);
+      });
+      b.setAttribute("aria-pressed", String(review === v));
+      return b;
+    })),
+    h("h2", {}, "Records"),
+    h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
+    student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, markText(c.mark)))))),
+    h("h2", {}, "Help given"),
+    help.length ? h("ul", {}, help.map((x) => h("li", {}, `${niceDate(x.startedOn)}: ${log.HELP_KINDS[x.kind]}${x.status ? ` (${log.HELP_STATUS[x.status].toLowerCase()})` : ""}${x.note ? `. ${x.note}` : ""}`))) : h("p", { className: "soft" }, "Nothing recorded yet."),
+    h("form", { onsubmit: addHelp }, h("div", { className: "fields" }, field("What", kind), statusField, field("Date", date), field("Note (optional)", note, "wide")), h("button", { type: "submit" }, "Add")),
+    h("h2", {}, "How the term ended"),
+    h("p", { className: "soft" }, "Fill this in once final grades are out. A later version will use it to learn when it was right."),
+    h("form", { onsubmit: addOutcome }, h("div", { className: "fields" }, field("Result", ended), counts), h("button", { type: "submit" }, "Record result")),
+  ];
+}
+
+history.replaceState({ view: { page: "start" } }, "");
+show({ page: "start" }, { push: false });

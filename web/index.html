@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The browser enforces this: scripts come only from this site, and the page may not contact any server. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Student Grade Advisor</title>
+<meta name="description" content="See which students to check in with first, from the grades and attendance you already have.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top" hidden>
+  <p id="where"></p>
+  <div id="actions"></div>
+</header>
+<main id="main"><noscript>This site needs JavaScript. It runs only on your computer.</noscript></main>
+<p id="status" role="status"></p>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

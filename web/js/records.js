@@ -1,0 +1,166 @@
+// What the tool said, what the counselor thought of it, what help was given, and how the term
+// ended. Kept so a later version can learn when it was right or wrong. Nothing learns from it yet.
+// The format is described in web/README.md.
+
+import { FileProblem } from "./csv.js";
+import { forScoring } from "./roster.js";
+
+export const FORMAT = "student-grade-advisor-work";
+export const FORMAT_VERSION = 1;
+
+export const HELP_KINDS = {
+  talked: "Talked with the student",
+  family: "Contacted family",
+  teacher: "Talked with a teacher",
+  tutoring: "Arranged tutoring",
+  referral: "Referred to other support",
+  other: "Something else",
+  // Without this, "no help" and "nobody wrote it down" would look the same.
+  none: "No help given this term",
+};
+
+export const HELP_STATUS = { completed: "Done", started: "Started", planned: "Planned", declined: "Declined" };
+
+export const RESULTS = {
+  passed_all: "Passed every class",
+  failed_any: "Failed one or more classes",
+  left_school: "Left the school",
+  unknown: "Not known",
+};
+
+export const VERDICTS = {
+  agree: "Yes, this is right",
+  already_known: "I already knew",
+  not_a_concern: "Not a concern",
+  missed_student: "This student needs help",
+};
+
+const now = () => new Date().toISOString();
+const stamp = (type) => ({ type, id: crypto.randomUUID(), recordedOn: now() });
+const latest = (records, type, studentId, term) =>
+  records.findLast((r) => r.type === type && r.studentId === studentId && r.term === term) ?? null;
+
+export const predictionFor = (records, studentId, term) => latest(records, "prediction", studentId, term);
+export const reviewFor = (records, predictionId) => records.findLast((r) => r.type === "review" && r.predictionId === predictionId) ?? null;
+export const outcomeFor = (records, studentId, term) => latest(records, "outcome", studentId, term);
+export const helpFor = (records, studentId) =>
+  records.filter((r) => r.type === "help" && r.studentId === studentId).sort((a, b) => b.startedOn.localeCompare(a.startedOn));
+
+function helpAlreadyActive(records, studentId, term) {
+  const help = records.filter((r) => r.type === "help" && r.studentId === studentId && r.term === term);
+  if (help.some((h) => h.kind !== "none" && ["started", "completed"].includes(h.status))) return true;
+  return help.some((h) => h.kind === "none") ? false : null;
+}
+
+// One prediction for every student, including those with no signs and those with too little
+// data. Without them, nobody could later count the students the tool missed.
+export function addPredictions(records, roster, scored) {
+  const { term, termEnds, recordsDate, schoolDays } = roster.settings;
+  const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
+  const { scorer, target, rules } = scored;
+
+  roster.students.forEach((student, i) => {
+    const { level, order, flagged, score, risk, reasons, missing } = scored.results[i];
+    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays };
+    const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
+
+    // The id is built from its contents, so opening the same file again adds nothing.
+    // A corrected file for the same date is kept as a new version.
+    const base = JSON.stringify([student.studentId, recordsDate, scorer.id, scorer.version]);
+    let id = base;
+    let supersedes = null;
+    for (let n = 2; byId.has(id); n++) {
+      if (same(byId.get(id)) && !byId.has(`${base}#${n}`)) return;
+      supersedes = id;
+      id = `${base}#${n}`;
+    }
+    records.push({
+      type: "prediction",
+      id,
+      supersedes,
+      madeOn: now(),
+      recordsDate,
+      term,
+      studentId: student.studentId,
+      scorer,
+      target,
+      outcomeDue: termEnds || null,
+      rules,
+      inputs,
+      output: { level, order, flagged, score, risk, reasons: reasons.map((r) => r.code), missing },
+      // Flagged students are on screen as soon as the list opens. For the rest, see markShown.
+      shownOn: flagged ? now() : null,
+      helpAlreadyActive: helpAlreadyActive(records, student.studentId, term),
+    });
+  });
+}
+
+export function markShown(prediction) {
+  if (prediction) prediction.shownOn ??= now();
+}
+
+export function addHelp(records, { studentId, term, startedOn, kind, status, note }) {
+  const predictionId = predictionFor(records, studentId, term)?.id ?? null;
+  records.push({ ...stamp("help"), startedOn, term, studentId, kind, status: kind === "none" ? null : status, note, predictionId });
+}
+
+export function addReview(records, { studentId, term, verdict }) {
+  const predictionId = predictionFor(records, studentId, term)?.id ?? null;
+  records.push({ ...stamp("review"), term, studentId, predictionId, verdict, note: "" });
+}
+
+// A changed answer is added, not overwritten. The newest one counts.
+export function addOutcome(records, { studentId, term, termEnds, result, coursesFailed, coursesTaken }) {
+  const prediction = predictionFor(records, studentId, term);
+  const supersedes = outcomeFor(records, studentId, term)?.id ?? null;
+  records.push({ ...stamp("outcome"), supersedes, term, periodEnd: termEnds || null, studentId, target: prediction?.target ?? null, result, coursesFailed, coursesTaken, source: "counselor" });
+}
+
+export function toWorkFile({ roster, records, sample }) {
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, roster, records });
+}
+
+export function fromWorkFile(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new FileProblem("This saved work file is damaged and could not be opened.");
+  }
+  if (data?.format !== FORMAT) throw new FileProblem("This is not a work file saved from this site.");
+  if (data.formatVersion !== FORMAT_VERSION) throw new FileProblem("This work file was saved by a different version of the site and cannot be opened here.");
+  if (!validRoster(data.roster) || !Array.isArray(data.records) || !data.records.every(validRecord)) {
+    throw new FileProblem("This saved work file is damaged and could not be opened.");
+  }
+  return { roster: data.roster, records: data.records, sample: data.sample === true };
+}
+
+const text = (...values) => values.every((v) => typeof v === "string");
+const numberOrNull = (...values) => values.every((v) => v === null || Number.isFinite(v));
+const validCourse = (c) => text(c?.name) && (text(c.mark) || numberOrNull(c.mark));
+const validFacts = (s) =>
+  text(s?.studentId) && numberOrNull(s.gradeLevel, s.daysEnrolled, s.daysAbsent, s.attendanceRate) && Array.isArray(s.courses) && s.courses.every(validCourse);
+
+function validRoster(r) {
+  const s = r?.settings;
+  return (
+    text(s?.term, s?.termEnds, s?.recordsDate) &&
+    Number.isFinite(s.passingMark) &&
+    numberOrNull(s.schoolDays) &&
+    typeof r.has?.grades === "boolean" &&
+    typeof r.has.attendance === "boolean" &&
+    Array.isArray(r.issues) &&
+    text(...r.issues) &&
+    Array.isArray(r.students) &&
+    r.students.length > 0 &&
+    r.students.every((x) => text(x?.name) && validFacts(x))
+  );
+}
+
+function validRecord(r) {
+  if (!text(r?.id, r?.studentId, r?.term)) return false;
+  if (r.type === "help") return text(r.startedOn, r.note) && Object.hasOwn(HELP_KINDS, r.kind) && (r.status === null || Object.hasOwn(HELP_STATUS, r.status));
+  if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken);
+  if (r.type === "review") return Object.hasOwn(VERDICTS, r.verdict);
+  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs);
+}

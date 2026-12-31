@@ -1,0 +1,11 @@
+{
+  "name": "student-grade-advisor-web",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "samples": "node samples/write.js",
+    "start": "python3 -m http.server 8000 --bind 127.0.0.1"
+  }
+}
