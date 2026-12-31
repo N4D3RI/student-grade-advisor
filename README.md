@@ -9,6 +9,8 @@ Describe a student the way you would to a colleague. Get back an estimated final
 
 School counselors have to decide who to sit down with before anyone has a grade to look at. By the time the first marks arrive, the best window to help has mostly closed. This works in week one, using only background and habits.
 
+**New, in progress:** a [website for high school counselors](web/README.md) that turns grades and attendance files into a short check-in list. It is separate from the demo below.
+
 ## See it run
 
 ![Demo](demo/demo.gif)

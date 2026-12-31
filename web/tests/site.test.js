@@ -1,0 +1,291 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+
+import { missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
+import { guessMapping, mappingProblems, readTable } from "../js/columns.js";
+import { decode, parseCsv } from "../js/csv.js";
+import { allChanges, compare } from "../js/changes.js";
+import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
+import * as log from "../js/records.js";
+import { percentChange, semesterResults, summaryText } from "../js/results.js";
+import { buildRoster, forScoring } from "../js/roster.js";
+import { sampleFiles } from "../js/sample.js";
+import { RULESET } from "../scoring/rules.js";
+import { scoreAll } from "../scoring/score.js";
+
+const SETTINGS = { term: "Fall", termEnds: "2027-01-22", recordsDate: "2026-12-01", passingMark: 60, schoolDays: null };
+const context = (s = SETTINGS) => ({ recordsDate: s.recordsDate, schoolDaysElapsed: s.schoolDays, passingPercent: s.passingMark });
+const read = (csv, settings = SETTINGS) => buildRoster([].concat(csv).map((t, i) => readTable(`f${i}.csv`, t)), settings);
+const score = (roster) => scoreAll(roster.students.map(forScoring), context(roster.settings), RULESET);
+const cells = (text) => parseCsv(text).map((r) => r.cells);
+
+test("csv: quotes, line breaks, blank lines, other separators", () => {
+  assert.deepEqual(cells('\uFEFFa,b\r\n"x, ""y""","1\n2"\r\n\r\n'), [["a", "b"], ['x, "y"', "1\n2"]]);
+  assert.deepEqual(cells("a;b\n1,5;2"), [["a", "b"], ["1,5", "2"]]);
+  assert.deepEqual(parseCsv('a,b\n"1\n2",3\n4,5').map((r) => r.line), [1, 2, 4]);
+  assert.throws(() => parseCsv('a,b\n"open,1'), /line 2/);
+});
+
+test("decode: Windows names, UTF-16 and Excel workbooks", () => {
+  assert.equal(decode(Uint8Array.from([0x4a, 0x6f, 0x73, 0xe9])), "José");
+  assert.equal(decode(Uint8Array.from([0xff, 0xfe, 0x41, 0])), "A");
+  assert.throws(() => decode(Uint8Array.from([0x50, 0x4b, 3, 4])), /Excel/);
+});
+
+test("columns: Grade is a year or a mark depending on its values", () => {
+  const rows = (...values) => values.map((v) => ({ cells: [v] }));
+  assert.equal(guessMapping(["Grade"], rows("9", "10", "12th")).gradeLevel, 0);
+  assert.equal(guessMapping(["Grade"], rows("9", "88")).grade, 0);
+  assert.equal(guessMapping(["Grade"], rows("B+", "A")).grade, 0);
+});
+
+test("columns: finds the header under a title row, and asks for what is missing", () => {
+  const t = readTable("a.csv", "Lincoln High,,\nStudent ID,Course,Grade %\n1,Art,80");
+  assert.deepEqual(t.headers, ["Student ID", "Course", "Grade %"]);
+  assert.match(mappingProblems([readTable("a.csv", "Name,Score\nA,80")], SETTINGS)[0], /student ID/);
+  const days = [readTable("a.csv", "ID,Absences\n1,4")];
+  assert.match(mappingProblems(days, SETTINGS)[0], /school days/);
+  assert.deepEqual(mappingProblems(days, { ...SETTINGS, schoolDays: 50 }), []);
+});
+
+test("roster: joins files by ID and keeps leading zeros", () => {
+  const r = read(["ID,Name,Course,Score\n007,Ana,Art,55\n007,Ana,Math,B+", "ID,Days Absent,Days Enrolled\n007,9,60\n7,0,60"]);
+  assert.equal(r.students.length, 2);
+  assert.deepEqual(r.students[0].courses.map((c) => c.mark), [55, "B+"]);
+  assert.equal(r.students[0].daysAbsent, 9);
+  assert.equal(r.students[1].name, "Student 7");
+});
+
+test("roster: unreadable values become unknown and are reported, never 0", () => {
+  const r = read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,banana,70,60\n2,Art,INC,x,60\n3,Art,,,\n4,Art,0,0,60\n,Art,90,0,60");
+  assert.deepEqual(r.students.map((s) => s.courses[0].mark), [null, null, null, 0]);
+  assert.deepEqual(r.students.map((s) => s.daysAbsent), [null, null, null, 0]);
+  assert.equal(r.issues.length, 4);
+});
+
+test("roster: refuses a 4 point scale, reports repeats and shared IDs", () => {
+  assert.throws(() => read("ID,Score\n1,3.2\n2,4.0\n3,2.1"), /4 point/);
+  const r = read("ID,Name,Course,Score,Days Absent,Days Enrolled\n1,Ana,Art,50,8,60\n1,Bo,Art,70,2,60");
+  assert.equal(r.students[0].courses[0].mark, 70);
+  assert.equal(r.students[0].daysAbsent, 8);
+  assert.equal(r.issues.length, 3);
+});
+
+test("roster: attendance percent, as 0 to 100 or 0 to 1", () => {
+  assert.equal(read("ID,Attendance Rate\n1,85%\n2,99").students[0].attendanceRate, 0.85);
+  assert.equal(read("ID,Attendance Rate\n1,0.85\n2,1").students[1].attendanceRate, 1);
+});
+
+test("scoring: files become levels, plain reasons and a next step", () => {
+  const head = "ID,Grade Level,Course,Score,Days Absent,Days Enrolled\n";
+  const r = read(head + "1,10,Art,40,12,60\n2,12,Art,90,7,60\n3,9th,Art,90,0,60\n4,9,Art,90,,\n5,11,Art,90,7,60");
+  const { scorer, results } = score(r);
+  assert.equal(scorer.status, "trial");
+  assert.equal(r.settings.schoolDays, 60);
+  assert.deepEqual(results.map((x) => x.level), ["strong_signs", "some_signs", "no_signs", "not_enough_data", "strong_signs"]);
+  assert.deepEqual(results[0].reasons.map(reasonText).sort(), ["Failing 1 of 1 class: Art (40%)", "Missed 12 of 60 school days (20%)"]);
+  assert.equal(missingText(results[2]), "");
+  assert.equal(missingText(results[3]), "attendance");
+  assert.ok(results.every((x) => nextStep(x).length > 20));
+});
+
+test("scoring: every reason the rule set can give has its own wording", () => {
+  const values = { courses: [], graded: 1, failedClasses: 1, rate: 0.1, daysAbsent: 1, daysEnrolled: 10, gpa: 1.5, attendanceRate: 0.9 };
+  for (const { code } of RULESET.rules) assert.doesNotMatch(reasonText({ code, values }), /Another warning/, code);
+});
+
+test("scoring: what it takes to pass is shown as an estimate, or as out of reach", () => {
+  const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,58,0,45\n2,Art,10,0,80\n3,Art,F,0,45\n4,Art,95,0,45"));
+  // Day 80 of 90: (60 * 90 - 58 * 80) / 10 = 76.
+  assert.equal(neededToPass(results[0])[0], "Art: about 76% on the remaining work");
+  assert.match(neededToPass(results[1])[0], /out of reach/);
+  assert.deepEqual([results[2], results[3]].map(neededToPass), [[], []]);
+});
+
+test("week: missing school is its own list", () => {
+  const roster = read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,40,0,60\n2,Art,90,12,60\n3,Art,90,6,60");
+  const { results } = score(roster);
+  const all = roster.students.map((student, i) => ({ student, result: results[i] }));
+  const ids = (rank) => weeklyPlan(all, [], { recordsDate: "2026-12-01", perWeek: 5, today: "2026-12-02", rank }).chosen.map((e) => e.student.studentId);
+  assert.deepEqual(ids(byGrades), ["1"]);
+  assert.deepEqual(ids(byAttendance), ["2", "3"]);
+});
+
+test("scoring: missing grades are named", () => {
+  const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,INC,0,60\n1,Math,90,0,60\n2,Art,90,0,60"));
+  assert.equal(missingText(results[0]), "grade in Art");
+  const joined = score(read(["ID,Course,Score\n1,Art,90", "ID,Days Absent,Days Enrolled\n1,0,60\n2,0,60"]));
+  assert.equal(missingText(joined.results[1]), "class grades");
+});
+
+test("scoring: school days typed by the counselor fill in when the file has none", () => {
+  const { results } = score(read("ID,Absences\n1,12\n2,0", { ...SETTINGS, schoolDays: 60 }));
+  assert.deepEqual(results.map((x) => x.level), ["strong_signs", "not_enough_data"]);
+});
+
+test("scoring never receives a name", () => {
+  assert.ok(!("name" in forScoring({ name: "Ana", studentId: "1" })));
+});
+
+test("records: one prediction per student, none added on reopening, corrections kept", () => {
+  const records = [];
+  const csv = (mark) => `ID,Name,Course,Score,Days Absent,Days Enrolled\n1,Ana,Art,${mark},0,60\n2,Bo,Art,95,0,60`;
+  const add = (roster) => log.addPredictions(records, roster, score(roster));
+  add(read(csv(40)));
+  add(read(csv(40)));
+  assert.equal(records.length, 2);
+  assert.equal(records[1].output.flagged, false);
+  assert.equal(records[1].shownOn, null);
+  add(read(csv(45)));
+  add(read(csv(45)));
+  assert.equal(records.length, 3);
+  assert.equal(records[2].supersedes, records[0].id);
+  add(read(csv(40)));
+  assert.equal(records.length, 4);
+  assert.ok(!JSON.stringify(records).includes("Ana"));
+});
+
+test("records: help already active is true, false or unknown", () => {
+  const help = (studentId, kind, status) => ({ studentId, term: "Fall", startedOn: "2026-11-01", kind, status, note: "" });
+  const records = [];
+  log.addHelp(records, help("1", "tutoring", "started"));
+  log.addHelp(records, help("2", "none", "completed"));
+  log.addHelp(records, help("3", "tutoring", "planned"));
+  const roster = read("ID,Course,Score\n1,Art,40\n2,Art,40\n3,Art,40");
+  log.addPredictions(records, roster, score(roster));
+  assert.deepEqual(records.slice(3).map((r) => r.helpAlreadyActive), [true, false, null]);
+});
+
+test("records: a work file survives saving and opening, and damaged ones are refused", () => {
+  const roster = read("ID,Name,Course,Score\n1,Ana,Art,40");
+  const records = [];
+  const who = { studentId: "1", term: "Fall" };
+  log.addPredictions(records, roster, score(roster));
+  log.addHelp(records, { ...who, startedOn: "2026-12-02", kind: "talked", status: "completed", note: "ok" });
+  log.addReview(records, { ...who, verdict: "agree" });
+  for (const result of ["failed_any", "passed_all"]) log.addOutcome(records, { ...who, termEnds: "", result, coursesFailed: null, coursesTaken: null });
+  const saved = log.toWorkFile({ roster, records, sample: false, perWeek: 7 });
+  assert.deepEqual(log.fromWorkFile(saved), { roster, records, sample: false, perWeek: 7 });
+  assert.equal(log.fromWorkFile(saved.replace('"perWeek":7', '"perWeek":-1')).perWeek, log.PER_WEEK);
+  assert.equal(log.outcomeFor(records, "1", "Fall").result, "passed_all");
+  assert.equal(records.at(-1).supersedes, records.at(-2).id);
+
+  assert.throws(() => log.fromWorkFile("{"), /damaged/);
+  assert.throws(() => log.fromWorkFile("null"), /not a work file/);
+  assert.throws(() => log.fromWorkFile(saved.replace('"formatVersion":1', '"formatVersion":2')), /different version/);
+  assert.throws(() => log.fromWorkFile(saved.replace('"talked"', '"constructor"')), /damaged/);
+  assert.throws(() => log.fromWorkFile(saved.replace('"name":"Ana"', '"name":{}')), /damaged/);
+});
+
+test("sample: made-up files match the generator and cover every level", () => {
+  const files = sampleFiles();
+  for (const f of [...files, ...sampleFiles({ earlier: true })]) assert.equal(readFileSync(new URL(`../samples/${f.name}`, import.meta.url), "utf8"), f.text);
+  const levels = score(read(files.map((f) => f.text))).results.map((r) => r.level);
+  assert.deepEqual([...new Set(levels)].sort(), ["no_signs", "not_enough_data", "some_signs", "strong_signs"]);
+});
+
+test("privacy: the page may not contact a server, and no code tries to", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  for (const rule of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", "script-src 'self';"]) assert.ok(html.includes(rule), rule);
+  const folder = new URL("../js/", import.meta.url);
+  for (const f of readdirSync(folder)) {
+    assert.doesNotMatch(readFileSync(new URL(f, folder), "utf8"), /fetch\(|XMLHttpRequest|WebSocket|sendBeacon|innerHTML|localStorage|sessionStorage|indexedDB|https?:/, f);
+  }
+});
+
+const facts = (courses, daysAbsent = null, daysEnrolled = null) => ({ courses: Object.entries(courses).map(([name, mark]) => ({ name, mark })), daysAbsent, daysEnrolled, schoolDaysElapsed: null });
+
+test("changes: newly failing, slipping, recovering, or nothing", () => {
+  const kind = (a, b) => compare(a, b, 60)?.kind ?? null;
+  assert.equal(kind(facts({ Art: 62 }), facts({ Art: 58 })), "newly_failing");
+  assert.equal(kind(facts({ Art: null }), facts({ Art: "F" })), "newly_failing");
+  assert.equal(kind(facts({ Art: 80 }), facts({ Art: 74 })), "slipping");
+  assert.equal(kind(facts({ Art: "B" }), facts({ Art: "C+" })), "slipping");
+  assert.equal(kind(facts({ Art: 55 }), facts({ Art: 61 })), "recovering");
+  assert.equal(kind(facts({ Art: 40 }), facts({ Art: 50 })), "recovering");
+  assert.equal(kind(facts({ Art: 80 }), facts({ Art: 78 })), null);
+  assert.equal(kind(facts({ Art: 97 }), facts({ Art: 88 })), null);
+  assert.equal(kind(facts({ Art: 80 }), facts({ Art: null })), null);
+  assert.equal(kind(facts({ Art: "B" }), facts({ Art: 82 })), null);
+  assert.equal(kind(facts({}, 1, 40), facts({}, 4, 50)), "slipping");
+  assert.equal(kind(facts({}, 8, 40), facts({}, 10, 50)), null);
+  assert.equal(kind(facts({}, 8, 40), facts({}, 8, 50)), "recovering");
+  const mixed = compare(facts({ Art: 55, Math: 70 }), facts({ Art: 65, Math: 50 }), 60);
+  assert.equal(mixed.kind, "newly_failing");
+  assert.match(mixed.notes[0], /^Math went/);
+  assert.match(mixed.notes[1], /^Art is passing again/);
+});
+
+const HEAD = "ID,Name,Course,Score,Days Absent,Days Enrolled\n";
+function twoSets() {
+  const records = [];
+  const early = read(HEAD + "1,Ana,Art,50,8,40\n2,Bo,Art,90,0,40\n3,Cy,Art,90,0,40", { ...SETTINGS, recordsDate: "2026-11-02" });
+  log.addPredictions(records, early, score(early));
+  const late = read(HEAD + "1,Ana,Art,64,9,60\n2,Bo,Art,40,0,60", SETTINGS);
+  return { records, late, open: () => log.addPredictions(records, late, score(late)) };
+}
+
+test("changes: compares with the last records of the same term, and lists who is gone", () => {
+  const { records, late, open } = twoSets();
+  open();
+  const changes = allChanges(records, late);
+  assert.equal(changes.since, "2026-11-02");
+  assert.deepEqual([...changes.byStudent].map(([id, c]) => [id, c.kind]), [["1", "recovering"], ["2", "newly_failing"]]);
+  assert.deepEqual(changes.gone, ["3"]);
+  assert.equal(allChanges(records, { ...late, settings: { ...late.settings, term: "Spring" } }).since, null);
+});
+
+test("week: starts on Monday, across a new year", () => {
+  assert.deepEqual(["2026-12-28", "2026-12-31", "2027-01-03", "2027-01-04"].map(weekStart), ["2026-12-28", "2026-12-28", "2026-12-28", "2027-01-04"]);
+});
+
+test("week: keeps the scoring order, the size asked for, and gives others a turn", () => {
+  const entry = (studentId, order) => ({ student: { studentId, name: studentId }, result: { order, attendance: { order: null } } });
+  const all = [entry("e", null), entry("c", 2), entry("a", 1), entry("d", 2), entry("b", 2)];
+  const help = (studentId, startedOn, status = "completed", kind = "talked") => ({ type: "help", studentId, startedOn, status, kind });
+  const plan = (records, more) => weeklyPlan(all, records, { recordsDate: "2026-12-07", perWeek: 2, today: "2026-12-17", ...more });
+  const ids = (p) => p.chosen.map((e) => e.student.studentId);
+
+  assert.deepEqual(ids(plan([])), ["a", "b"]);
+  assert.equal(plan([]).waiting, 2);
+  assert.equal(plan([]).tied, 2);
+  // Seen this week: stays, marked. Seen last week: steps aside until newer records.
+  assert.equal(plan([help("a", "2026-12-15")]).chosen[0].seenOn, "2026-12-15");
+  assert.deepEqual(ids(plan([help("a", "2026-12-08")])), ["b", "c"]);
+  assert.deepEqual(ids(plan([help("a", "2026-12-08")], { recordsDate: "2026-12-14" })), ["a", "b"]);
+  // Planned help and "no help given" are not a check-in.
+  assert.deepEqual(ids(plan([help("a", "2026-12-08", "planned"), help("b", "2026-12-08", null, "none")])), ["a", "b"]);
+  assert.deepEqual([...all].sort(inOrder).at(-1).student.studentId, "e");
+});
+
+test("results: F grades and days missed before and after help, without claiming a cause", () => {
+  const { records, open } = twoSets();
+  const help = (studentId, startedOn, status = "completed") => log.addHelp(records, { studentId, term: "Fall", startedOn, kind: "talked", status, note: "" });
+  help("1", "2026-11-05");
+  help("3", "2026-11-05");
+  help("2", "2026-11-05", "planned");
+  assert.equal(semesterResults(records, "Fall").students.length, 0);
+  open();
+  const r = semesterResults(records, "Fall");
+  assert.equal(r.helped, 2);
+  assert.equal(r.waiting, 1);
+  assert.deepEqual(r.fGrades, { students: 1, before: 1, after: 0 });
+  // 8 of 40 days before, then 1 of the 20 days since.
+  assert.deepEqual(r.missed, { students: 1, before: 0.2, after: 0.05 });
+  const text = summaryText(r, "Fall");
+  assert.match(text, /20% before help, 5% after \(down 75%\)/);
+  assert.match(text, /does not show that the help caused it/);
+  assert.doesNotMatch(text, /Ana/);
+  assert.equal(percentChange(0, 2), "not available");
+});
+
+test("results: a grade that disappears never looks like a class passed", () => {
+  const records = [];
+  for (const [mark, recordsDate] of [["50", "2026-11-02"], ["", "2026-12-01"]]) {
+    const r = read(`ID,Course,Score\n1,Art,${mark}\n1,Math,90`, { ...SETTINGS, recordsDate });
+    log.addPredictions(records, r, score(r));
+  }
+  log.addHelp(records, { studentId: "1", term: "Fall", startedOn: "2026-11-05", kind: "talked", status: "completed", note: "" });
+  assert.deepEqual(semesterResults(records, "Fall").fGrades, { students: 1, before: 0, after: 0 });
+});
