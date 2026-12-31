@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "8",
+  version: "9",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -45,8 +45,26 @@ export const RULESET = {
     // made-up schools. "Can still pass" means needing no more than this
     // average on the remaining work, which is a guess.
     oneClass: { share: 0.3, maxNeeded: 95 },
-    // How the check-in list is ordered. urgency() in score.js uses these. They
-    // were set on made-up US schools together with half of the real records
+    // Who comes first on the check-in list: "score", those most likely to fail
+    // something, or "reach", those help could still change the most for.
+    // README.md compares the two. The choice is the project owner's.
+    listFirst: "score",
+    // How `reach` and `beyond` are worked out, see judge() in score.js.
+    help: {
+      // Points added to all work still to come when asking which classes could
+      // still be passed. Not a measured effect of a check-in. 15 to 30 gave
+      // similar lists, on real records and in made-up schools.
+      points: 25,
+      // Each class help would save counts 1, and getting through all of them
+      // counts this much on top. A choice: 0 names fewer students who are close
+      // to passing everything, 2 fewer who would fail without help.
+      passesAll: 1,
+      // From this chance of failing something even with that help, a student is
+      // marked as needing more than a check-in.
+      beyond: 0.9,
+    },
+    // How likely each class is to be failed. outlook() in score.js uses these.
+    // They were set on made-up US schools together with half of the real records
     // described in README.md, then checked on the other half. Moving any one
     // of them by a quarter changes the results by less than half a point. In
     // grade points unless it says otherwise.

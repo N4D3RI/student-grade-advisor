@@ -141,7 +141,7 @@ export function addPredictions(records, roster, scored) {
   const { scorer, target, rules, listLength } = scored;
 
   roster.students.forEach((student, i) => {
-    const { level, order, flagged, keptPlace, score, risk, attendance, reasons, missing, checkMarks } = scored.results[i];
+    const { level, order, flagged, keptPlace, score, reach, beyond, risk, attendance, reasons, missing, checkMarks } = scored.results[i];
     const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), ...(periodOver && { periodOver }), passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
@@ -170,7 +170,7 @@ export function addPredictions(records, roster, scored) {
       // How long the list was when `flagged` was decided.
       listLength,
       inputs,
-      output: { level, order, flagged, keptPlace, score, risk, attendance, reasons: reasons.map((r) => r.code), missing, checkMarks },
+      output: { level, order, flagged, keptPlace, score, reach, beyond, risk, attendance, reasons: reasons.map((r) => r.code), missing, checkMarks },
       shownOn: null, // see markShown
       helpAlreadyActive: helpAlreadyActive(records, student.studentId, term),
     });

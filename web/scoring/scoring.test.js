@@ -140,8 +140,8 @@ test("rules can be limited to part of the term", () => {
   assert.equal(at(null), "not_enough_data");
 });
 
-const both = (students, context = {}) =>
-  scoreAll(students.map((over, i) => student({ studentId: `s${i}`, ...over })), { ...CONTEXT, ...context }, RULESET);
+const both = (students, context = {}, rules = RULESET) =>
+  scoreAll(students.map((over, i) => student({ studentId: `s${i}`, ...over })), { ...CONTEXT, ...context }, rules);
 const orders = (students, context) => both(students, context).results.map((r) => r.order);
 
 test("order puts the most urgent first, ties share a rank, and input order is kept", () => {
@@ -389,6 +389,69 @@ test("students tied for a kept place get it together", () => {
   assert.deepEqual(results.slice(-2).map((r) => [r.order, r.flagged, r.keptPlace]), [[4, true, true], [4, true, true]]);
 });
 
+test("the list can also put first those help could still change the most for", () => {
+  const rules = structuredClone(RULESET);
+  rules.settings.listFirst = "reach";
+  const students = [
+    ...many(8, (i) => [12 + i, 25, 18, 30, 80]), // far behind in four classes
+    ...many(8, (i) => [50 + i, 55, 62, 71]), // near the line in a few
+    ...many(8, (i) => [52 + i, 90, 92]), // one class
+    ...many(4, () => [95, 97]),
+    { courses: [course(55)] }, { courses: [course(55)] },
+  ];
+  const [byScore, byReach] = [RULESET, rules].map((r) => both(students, { listLength: 10 }, r).results);
+  const first = (results, n) => results.map((r, i) => [r.order, i]).filter(([order]) => order !== null && order <= n).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
+  assert.ok(first(byScore, 6).filter((i) => i < 8).length >= 4, "the most likely to fail are those far behind");
+  assert.deepEqual(first(byReach, 10).filter((i) => i < 8), [], "whom a check-in alone cannot get through");
+  // It is only another order. What it says about each student is the same.
+  const rest = (results) => results.map(({ order, flagged, keptPlace, ...others }) => others);
+  assert.deepEqual(rest(byReach), rest(byScore));
+  assert.deepEqual(byReach.map((r) => r.order === null), byScore.map((r) => r.order === null));
+  // Highest first, apart from the kept places, and equals share a place.
+  const plain = byReach.filter((r) => r.order !== null && !r.keptPlace).sort((a, b) => a.order - b.order).map((r) => r.reach);
+  assert.deepEqual(plain, [...plain].sort((a, b) => b - a));
+  assert.equal(byReach[28].order, byReach[29].order);
+  for (let cut = 1; cut <= 24; cut++) {
+    const singles = first(byReach, cut).filter((i) => (i >= 16 && i < 24) || i >= 28).length;
+    assert.ok(singles >= Math.min(10, Math.floor(0.3 * cut + 1e-9)), `first ${cut}`);
+  }
+});
+
+test("reach is how much help could still change, and matches a hand count", () => {
+  const at = (courses, day = 45, over = {}) => one({ courses, daysEnrolled: day, prior: null, ...over }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET);
+  const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-4, `${value} is not ${expected}`);
+  // At midterm 25 points more on the rest are 12.5 in the end. With one class, saving it is passing everything.
+  const chance = (expected) => 0.98 / (1 + Math.exp((1.7 * expected) / 7.5));
+  near(at([course(60)]).reach, 2 * (chance(0) - chance(12.5)));
+  // Two classes at 50 and 90. The pull toward their average of 70 is worth 3.75 points each.
+  const [low, high] = [-10 + 3.75, 30 - 3.75];
+  const passes = (help) => (1 - chance(low + help)) * (1 - chance(high + help));
+  near(at([course(50), course(90)]).reach, chance(low) - chance(low + 12.5) + chance(high) - chance(high + 12.5) + passes(12.5) - passes(0));
+
+  // Little for a student who is fine, and little for one too far behind.
+  const reach = (mark, day) => at([course(mark), course(mark)], day).reach;
+  assert.ok(reach(50) > 5 * reach(90) && reach(50) > 5 * reach(20));
+  assert.ok(reach(45, 30) > reach(45, 60) && reach(45, 60) > reach(45, 80), "less as time runs out");
+  assert.equal(at([course(45)], 90).reach, 0, "and nothing on the last day");
+  assert.equal(one({ courses: [course(null)], prior: null }, CONTEXT, RULESET).reach, null, "nothing to go on");
+});
+
+test("a student too far behind for a check-in alone is marked", () => {
+  const beyond = (marks, day = 45, over = {}) => one({ courses: marks.map((m) => course(m)), daysEnrolled: day, prior: null, ...over }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).beyond;
+  assert.equal(beyond([30, 35, 80]), true);
+  assert.equal(beyond([30, 35, 80], 5), false, "early on there is time");
+  assert.equal(beyond([55, 58, 80]), false);
+  assert.equal(beyond([55, 58, 80], 88), true, "and at the end there is none");
+  assert.equal(beyond([95, 90, 80]), false);
+  assert.equal(beyond([null, null]), false, "nothing to go on");
+  // A very low mark that may be a mistake is not enough, until someone has checked it.
+  assert.equal(beyond([5, 85, 90]), false);
+  assert.equal(one({ courses: [{ ...course(5), confirmed: true }, course(85), course(90)], daysEnrolled: 45 }, { ...CONTEXT, schoolDaysElapsed: 45 }, RULESET).beyond, true);
+  // Another point of help never makes it harder, so nobody is marked who is not also likely to fail.
+  const { score } = one({ courses: [course(30), course(35), course(80)], daysEnrolled: 45 }, { ...CONTEXT, schoolDaysElapsed: 45 }, RULESET);
+  assert.ok(1 - Math.exp(-score) >= RULESET.settings.help.beyond);
+});
+
 test("a mark far below the rest is pointed out, and counts for less until it is checked", () => {
   const check = (...marks) => one({ courses: marks.map((mark) => course(mark)) }, CONTEXT, RULESET).checkMarks.map((c) => c.mark);
   assert.deepEqual(check(0, 85, 90), [0]);
@@ -445,6 +508,11 @@ test("a malformed rule set is refused", () => {
     (r) => { r.settings.fullPeriodDays = 0; },
     (r) => { r.settings.urgency.settle = 0; },
     (r) => { r.settings.urgency.sure = 1; },
+    (r) => { r.settings.listFirst = "order"; },
+    (r) => { delete r.settings.help; },
+    (r) => { r.settings.help.points = 0; },
+    (r) => { r.settings.help.passesAll = -1; },
+    (r) => { r.settings.help.beyond = 1; },
     (r) => { r.rules[0].list = "both"; },
     (r) => { r.rules = []; },
     (r) => { r.status = "live"; },

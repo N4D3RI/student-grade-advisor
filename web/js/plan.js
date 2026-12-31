@@ -69,7 +69,8 @@ export function weeklyPlan(entries, records, { recordsDate, term, perWeek, today
   const last = waiting.length ? rank(chosen.at(-1).result) : null;
   return {
     chosen,
-    waiting: waiting.length,
+    // Those who need more than a check-in have their own place on the page, whatever the week.
+    waiting: waiting.filter((e) => !e.result.beyond).length,
     // The cut between equal students is only alphabetical, so the page says so.
     tied: waiting.filter((e) => rank(e.result) === last).length,
     aside: ranked.length - due.length - early.length,

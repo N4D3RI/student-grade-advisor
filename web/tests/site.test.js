@@ -358,6 +358,31 @@ test("week: missing school is its own list", () => {
   assert.deepEqual(ids(byAttendance), ["2", "3"]);
 });
 
+test("scoring: the next step fits how far behind a student is, and how much school they miss", () => {
+  const step = (marks, absent) => {
+    const rows = marks.map((mark, i) => `1,Class ${i},${mark},${absent},60`).join("\n");
+    const [result] = score(read(`ID,Course,Score,Days Absent,Days Enrolled\n${rows}`)).results;
+    return [result.beyond, nextStep(result)];
+  };
+  const school = /coming to school/;
+  for (const [marks, absent, beyond, wording, attendance] of [
+    [[25, 30], 0, true, /^Plan more than a check-in/, false],
+    [[25, 30], 20, true, /^Plan more than a check-in/, true],
+    [[55, 85], 0, false, /^Ask the teacher what is behind/, false],
+    [[55, 85], 3, false, /^Ask the teacher what is behind/, false], // 5% missed is no reason to start there
+    [[55, 85], 20, false, /^Meet with the student and start with attendance/, true],
+    [[61, 85], 3, false, /^Ask the teacher what would move/, false],
+    [[61, 85], 20, false, /^Ask the student/, true],
+    [[90, 85], 3, false, /^Ask the student/, true],
+    [[90, 85], 0, false, /^Nothing in these records/, false],
+  ]) {
+    const [far, text] = step(marks, absent);
+    assert.equal(far, beyond);
+    assert.match(text, wording);
+    assert.equal(school.test(text), attendance, text);
+  }
+});
+
 test("scoring: missing grades are named", () => {
   const { results } = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,INC,0,60\n1,Math,90,0,60\n2,Art,90,0,60"));
   assert.equal(missingText(results[0]), "grade in Art");
@@ -550,6 +575,22 @@ test("sample: made-up files match the generator and cover every level", () => {
   assert.deepEqual([...new Set(levels)].sort(), ["no_signs", "not_enough_data", "some_signs", "strong_signs"]);
 });
 
+// The preview is built as one file, where a forgotten import goes unnoticed. On the real site it stops a button from working.
+test("code: whatever a file calls from another file is imported", () => {
+  const folder = new URL("../js/", import.meta.url);
+  const files = readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), "utf8").replace(/\/\/.*$/gm, "")]);
+  const exported = files.flatMap(([, code]) => [...code.matchAll(/^export (?:async )?(?:function|const) (\w+)/gm)].map((m) => m[1]));
+  assert.ok(exported.includes("readTable"));
+  for (const [name, code] of files) {
+    const imported = [...code.matchAll(/^import \{([^}]*)\}/gm)].flatMap((m) => m[1].split(",").map((x) => x.trim()));
+    for (const word of new Set(exported)) {
+      const calls = new RegExp(`(?<![.|\\w])${word}\\(`).test(code); // a | before it is a search pattern
+      const own = new RegExp(`(?:function|const|let) ${word}\\b|[({,] *${word} *[,)}]`).test(code.replace(/^import .*$/gm, ""));
+      assert.ok(!calls || own || imported.includes(word), `${name} calls ${word} without importing it`);
+    }
+  }
+});
+
 test("privacy: the page may not contact a server, and no code tries to", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   for (const rule of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", "script-src 'self';"]) assert.ok(html.includes(rule), rule);
@@ -615,6 +656,9 @@ test("week: keeps the scoring order, the size asked for, and gives others a turn
   assert.deepEqual(ids([]), ["a", "b"]);
   assert.equal(plan([]).waiting, 2);
   assert.equal(plan([]).tied, 2);
+  // Those who need more than a check-in have a list of their own, so they are not waiting for a turn.
+  const far = all.map((e) => ({ ...e, result: { ...e.result, beyond: e.student.studentId === "d" } }));
+  assert.equal(weeklyPlan(far, [], { recordsDate: "2026-12-07", term: "Fall", perWeek: 2, today: "2026-12-17" }).waiting, 1);
   // Planned help and "no help given" are not a check-in, and neither is one from last term.
   assert.deepEqual(ids([help("a", "2026-12-08", { status: "planned" }), help("b", "2026-12-08", { kind: "none" })]), ["a", "b"]);
   assert.deepEqual(ids([help("a", "2026-12-08", { term: "Spring" })]), ["a", "b"]);
@@ -703,6 +747,21 @@ test("past semester: ties at the cut count in part, and lists stop where the sig
   assert.deepEqual(r.lists, [{ length: 10, list: 5, simple: 5 }, { length: 20, list: 10, simple: 10 }]);
   assert.deepEqual(past([...times(5, 50, 50), ...times(95, 90, 90)]).lists, [{ length: 5, list: 5, simple: 5 }]);
   assert.deepEqual(past(times(40, 90, 90)).lists, []);
+});
+
+test("past semester: counts close calls, and students who needed more than a check-in", () => {
+  // 15 far behind, 15 just below passing, 120 who are fine.
+  const rows = (far) => [...times(15, 25, far), ...times(15, 55, 57), ...times(120, 90, 90)];
+  const r = past(rows(30));
+  assert.deepEqual(r.narrow, { length: 15, failed: 15, reach: 15, list: 0, simple: 0 });
+  assert.deepEqual(r.beyond, { students: 15, failed: 15 });
+  const text = backtestText(r, SETTINGS, { attendance: false });
+  assert.match(text, /First 15 students by what a check-in could change: 15 failed a class\. Failed by 5 points or less in every class they failed: 15, against 0 of the first 15 by chance of failing and 0 with the most Fs first\./);
+  assert.match(text, /Marked as likely to need more than a check-in: 15, of whom 15 failed a class\./);
+  // An F does not say how close it was, and a few students are too few to report.
+  assert.equal(past(rows("F")).narrow, null);
+  const few = past([...times(5, 25, 30), ...times(25, 90, 90)]);
+  assert.deepEqual([few.narrow, few.beyond], [null, null]);
 });
 
 test("past semester: says which list did better only when chance does not explain it", () => {
