@@ -1,10 +1,13 @@
 // Combines the opened files into one entry per student.
 // Anything unreadable is left blank and reported, never guessed.
 
+import { semesterMark } from "../scoring/facts.js";
+import { RULESET } from "../scoring/rules.js";
 import { NOT_GRADED, NO_GRADE } from "./cells.js";
 import { EARLIER, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
+import { periodDays } from "./periods.js";
 import { guessSchoolDays, weekdaysAfter } from "./schoolyear.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
@@ -289,6 +292,7 @@ export function buildRoster(tables, given) {
   for (const s of list) s.name ||= `Student ${s.studentId}`;
   blankUngraded(list, issues);
   const schoolDays = daysIntoTerm(list, settings, issues);
+  leaveOutUngraded(list, { ...settings, schoolDays }, tables.some((t) => t.periods), issues);
   const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
   return { students: list, issues: [...new Set(issues)], has, settings: { ...settings, schoolDays, termDays } };
 }
@@ -315,6 +319,29 @@ function blankUngraded(students, issues) {
     for (const c of zeros) c.mark = null;
     issues.push(`${name}: ${zeros.length} of ${marks.length} students have a 0, so those were read as not graded yet.`);
   }
+}
+
+// Classes that nobody can fail, when they are in a file with grades at all.
+const NEVER_GRADED = /\b(home ?room|advisory|advisement|lunch|study hall|(early|late) (release|arrival|dismissal)|release (time|period)|(free|open) period|off campus|unscheduled|no class|aide)\b/i;
+const SETTLED = 15; // school days. By then somebody in every class has a grade.
+
+// Leaves out homeroom and lunch, and classes that ended in the fall, when nobody in them has a grade now.
+// A class that ended is part of the past. Without knowing when a grading period began, blank grades can
+// also mean that one has just started.
+function leaveOutUngraded(students, settings, periodsKnown, issues) {
+  const classes = [...Map.groupBy(students.flatMap((s) => s.courses), (c) => c.name)];
+  const graded = classes.filter(([, all]) => all.some((c) => c.mark !== null));
+  const settled = graded.length > 0 && periodsKnown && (periodDays(settings) ?? settings.schoolDays ?? 0) >= SETTLED;
+  const out = new Set(classes.filter((c) => !graded.includes(c) && (NEVER_GRADED.test(c[0]) || (settled && c[1].length >= 5))).map(([name]) => name));
+  if (out.size === 0 || out.size === classes.length) return;
+  for (const s of students) {
+    for (const { name, earlier } of s.courses) {
+      if (out.has(name) && earlier?.length && !s.prior.courses.some((c) => c.name === name)) s.prior.courses.push({ name, mark: semesterMark({ mark: null, earlier }, { passingPercent: settings.passingMark }, RULESET.settings) });
+    }
+    s.courses = s.courses.filter((c) => !out.has(c.name));
+  }
+  const names = [...out].sort();
+  issues.push(`Nobody has a grade in ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}, so ${names.length === 1 ? "this class was" : "these classes were"} left out.`);
 }
 
 // The share of school days missed, or null when it is not known.

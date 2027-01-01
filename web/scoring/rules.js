@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "9",
+  version: "10",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -87,6 +87,7 @@ export const RULESET = {
       // midterm. Measured there in Brazil: 4 to 11.
       absence: 10,
       absenceFrom: 0.05, // absences up to this share cost nothing
+      absenceDays: 5, // a rate counts for half after this many school days, and for more with every day after
       // How far a mark still moves: 3 points at the end, 12 at the start. At
       // midterm that is 7.5. Measured: 5.2 in China, 6.4 to 8.7 in Brazil, 9 at
       // a British university.
