@@ -35,7 +35,6 @@ export function validateRuleset(ruleset) {
   const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
   if (!(share >= 0 && share <= 1)) fail("settings.oneClass.share must be from 0 to 1");
   if (!Number.isFinite(maxNeeded)) fail("settings.oneClass.maxNeeded must be a number");
-  if (!["score", "reach"].includes(ruleset.settings.listFirst)) fail("settings.listFirst must be score or reach");
   const { points, passesAll, beyond } = ruleset.settings.help ?? {};
   if (!(points > 0)) fail("settings.help.points must be above 0");
   if (!(passesAll >= 0)) fail("settings.help.passesAll must be 0 or more");
@@ -152,8 +151,9 @@ export function outlookOf(student, context, ruleset) {
  * some more points on the work still to come would turn from failed to passed,
  * plus the chance that this is what gets the student through all of them. It is
  * small for a student who is fine and for one who is too far behind, so a
- * check-in goes where it can make a difference. Those too far behind for that
- * are marked `beyond`. They need more than a check-in, and must be shown.
+ * check-in goes where it can make a difference. Those who would probably still
+ * fail something are marked `beyond`. They need more than a check-in, and must
+ * be shown.
  */
 function judge(read, { urgency: u, help }) {
   const classes = outlook(read, u);
@@ -210,7 +210,7 @@ function scoreOne(student, context, ruleset) {
   return {
     onGrades,
     onAttendance: absences.length > 0,
-    oneClass: failsOnePassable(read, ruleset.settings.oneClass),
+    oneClass: !beyond && failsOnePassable(read, ruleset.settings.oneClass),
     rate: Math.max(read.facts.absence_rate.min, 0),
     result: {
       studentId: student.studentId,
@@ -249,25 +249,31 @@ function rank(entries, valueOf, slotOf, length) {
 }
 
 /**
- * The check-in list: highest `score` or highest `reach` first, as the rule set
- * says, and the other one between equals. At least `share` of the places,
- * counted from the top, go to students failing one class they can still pass.
- * It holds however far down the list a counselor gets, so the list can be cut
- * anywhere. Those already high enough count toward it.
+ * Who comes first on the check-in list: the highest `reach`, and between equals
+ * the highest `score`. Students marked `beyond` come after everyone else, those
+ * with the highest `score` first. A check-in is not enough for them, so a page
+ * has to show them in a place of their own.
  */
-function rankCheckIns(entries, { listFirst, oneClass: { share } }, length) {
-  const then = listFirst === "score" ? "reach" : "score";
-  const compare = ({ result: a }, { result: b }) => (b[listFirst] ?? 0) - (a[listFirst] ?? 0) || (b[then] ?? 0) - (a[then] ?? 0);
-  let waiting = [...entries].sort(compare);
+const compareCheckIns = ({ result: a }, { result: b }) =>
+  a.beyond - b.beyond || (a.beyond ? 0 : (b.reach ?? 0) - (a.reach ?? 0)) || (b.score ?? 0) - (a.score ?? 0);
+
+/**
+ * The check-in list. At least `share` of the places, counted from the top, go
+ * to students failing one class they can still pass. It holds however far down
+ * the list a counselor gets, so the list can be cut anywhere. Those already
+ * high enough count toward it.
+ */
+function rankCheckIns(entries, { oneClass: { share } }, length) {
+  let waiting = [...entries].sort(compareCheckIns);
   let placed = 0;
   let oneClass = 0;
   while (waiting.length > 0) {
     // The small addition keeps 0.3 * 10 from landing just under 3.
     const due = oneClass < Math.floor(share * (placed + 1) + 1e-9);
     const next = (due && waiting.find((entry) => entry.oneClass)) || waiting[0];
-    const kept = next !== waiting[0] && compare(waiting[0], next) !== 0;
+    const kept = next !== waiting[0] && compareCheckIns(waiting[0], next) !== 0;
     // Exact ties are placed together, as in rank().
-    const group = waiting.filter((entry) => compare(entry, next) === 0 && (!kept || entry.oneClass));
+    const group = waiting.filter((entry) => compareCheckIns(entry, next) === 0 && (!kept || entry.oneClass));
     for (const { result } of group) {
       result.order = placed + 1;
       result.flagged = result.order <= length;
@@ -284,8 +290,9 @@ function rankCheckIns(entries, { listFirst, oneClass: { share } }, length) {
  * Score every student. Results keep the input order.
  *
  * There are two lists. The check-in list holds students with a sign in their
- * grades, now or last semester, in the order the rule set asks for, with some
- * places kept for students failing just one class. The attendance list holds
+ * grades, now or last semester. Those help could still change the most for come
+ * first, some places are kept for students failing just one class, and those
+ * who need more than a check-in come last. The attendance list holds
  * students missing school, by share of days missed. A student can be on both.
  * Each is cut to context.listLength.
  */

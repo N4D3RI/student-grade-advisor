@@ -23,17 +23,22 @@ import { scoreAll } from "../scoring/score.js";
 
 const GROUPS = {
   grades: "Signs in their grades",
+  beyond: "Likely to need more than a check-in",
   attendance: "Missing school",
   unknown: "Not enough information",
   none: "No signs in these records",
 };
 function groupOf(result) {
+  if (result.beyond) return "beyond";
   if (result.order !== null) return "grades";
   if (result.attendance.order !== null) return "attendance";
   return result.level === "not_enough_data" ? "unknown" : "none";
 }
-// Who the scoring puts first, to finish "Otherwise ...".
-const FIRST = { score: "the most urgent come first", reach: "those a check-in could still change the most for come first" }[RULESET.settings.listFirst];
+// How the two lists of students with signs in their grades are sorted.
+const ORDER = {
+  grades: "Those a check-in can still help the most come first.",
+  beyond: `${BEYOND} The most urgent come first.`,
+};
 const MB = 1024 * 1024;
 const largest = (name) => (name.toLowerCase().endsWith(".json") ? 200 : 20);
 
@@ -464,7 +469,7 @@ function testedPage() {
         headings("Went on to fail a class", "This list", "Most Fs first"),
         h("tbody", {}, r.lists.map((l) => line(`Of the first ${l.length} students`, of(l.list, l.length), of(l.simple, l.length))), r.order && line("Pairs of students in the right order", percent(r.order.list), percent(r.order.simple))),
       ),
-    h("p", { className: "small soft after" }, "This list has the students most likely to fail a class first. Who comes first in a week also depends on who a check-in can still help. Most Fs first is the list you could make without this tool: students failing the most classes, then the lowest grade. A pair is one student who failed a class and one who did not. It is in the right order when the one who failed is higher on the list."),
+    h("p", { className: "small soft after" }, "This list has the students most likely to fail a class first. The weekly list uses the same estimate, but starts with those a check-in can still help the most. Most Fs first is the list you could make without this tool: students failing the most classes, then the lowest grade. A pair is one student who failed a class and one who did not. It is in the right order when the one who failed is higher on the list."),
     r.noSign > 0 && h("p", {}, `${r.noSign} of the ${plural(r.failed, "student")} who failed a class had no warning sign in these records.`),
     r.byGrade.length > 1 && h("h2", {}, "By grade level"),
     r.byGrade.length > 1 && h("table", { className: "numbers" }, headings("Grade", "Students", "Failed a class", `Of those, in the first ${longest}`), h("tbody", {}, r.byGrade.map((g) => line(g.level, g.students, g.failed, g.caught)))),
@@ -844,11 +849,10 @@ function gradesToCheck(all) {
 
 const entries = () => state.roster.students.map((student, index) => ({ student, index, result: state.results.get(student.studentId) }));
 
-function studentRow({ student, index, result, seenOn }, { changeOnly = false, beyondGroup = false } = {}) {
+function studentRow({ student, index, result, seenOn }, { changeOnly = false } = {}) {
   const change = state.changes.byStudent.get(student.studentId);
   const last = log.helpFor(state.records, student.studentId)[0];
   const why = result.reasons.map((r) => reasonText(r, spanOf(state.roster.settings)));
-  if (result.beyond && !beyondGroup) why.push("Likely to need more than a check-in");
   const missing = missingText(result, state.roster.has);
   if (missing) why.push(`No usable ${missing}`);
   if (checkText(result)) why.push(checkText(result));
@@ -901,15 +905,12 @@ function weekPage() {
   const all = entries();
   const week = { recordsDate: settings.recordsDate, term: settings.term, perWeek: state.perWeek, today: today() };
   const plan = weeklyPlan(all, state.records, week);
-  // Anyone already higher on the page is not listed again.
-  const above = new Set(plan.chosen.map((e) => e.student));
-  const below = () => all.filter((e) => !above.has(e.student));
   // A check-in is not enough for these students, but nobody may be left out for that.
-  const beyond = below().filter((e) => e.result.beyond).sort((a, b) => b.result.score - a.result.score);
-  for (const { student } of beyond) above.add(student);
-  // Missing school is ranked separately.
-  const absent = weeklyPlan(below(), state.records, { ...week, rank: byAttendance }).chosen;
-  for (const { student } of plan.chosen) log.markShown(log.predictionFor(state.records, student.studentId, settings.term));
+  const beyond = all.filter((e) => e.result.beyond).sort(inOrder);
+  const above = new Set([...plan.chosen, ...beyond].map((e) => e.student));
+  // Missing school is ranked separately. Anyone already higher on the page is not listed again.
+  const absent = weeklyPlan(all.filter((e) => !above.has(e.student)), state.records, { ...week, rank: byAttendance }).chosen;
+  for (const { studentId } of above) log.markShown(log.predictionFor(state.records, studentId, settings.term));
   const seen = plan.chosen.filter((e) => e.seenOn).length;
   const left = plan.chosen.length - seen;
   const unknown = all.filter((e) => e.result.level === "not_enough_data").length;
@@ -930,7 +931,7 @@ function weekPage() {
   });
 
   const rest = [
-    plan.chosen.some((e) => e.result.keptPlace) && `Some places are kept for students failing just one class they can still pass. Otherwise ${FIRST}.`,
+    plan.chosen.some((e) => e.result.keptPlace) && "Some places are kept for students failing just one class they can still pass.",
     plan.tied > 0 && `${plural(plan.tied, "more student")} ${plan.tied === 1 ? "ranks" : "rank"} the same as the last one here. Names decided the cut.`,
     plan.waiting > 0 && `${plural(plan.waiting, "other student")} with signs in their grades ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
     plan.aside > 0 && `${plural(plan.aside, "student")} you have seen ${plan.aside === 1 ? "is" : "are"} set aside so that others get a turn. Newer records bring them back after ${WEEKS_ASIDE} weeks, or sooner if they are failing another class.`,
@@ -942,7 +943,7 @@ function weekPage() {
   );
 
   return [
-    h("h1", {}, left ? `${plural(left, "student")} to see this week` : seen ? "You have seen everyone on this week's list" : "No one to see this week"),
+    h("h1", {}, left ? `${plural(left, "student")} to see this week` : seen ? "You have seen everyone on this week's list" : beyond.length ? "No check-ins this week" : "No one to see this week"),
     h("p", { className: "soft" }, `Week of ${niceDate(weekStart(today()))}.${seen ? ` ${seen} of ${plan.chosen.length} seen.` : ""}`),
     state.expected > 0 && h("p", { className: "soft" }, `About ${plural(state.expected, "student")} will fail a class, going by `, button(`your past ${spanOf(state.roster.settings)}s`, () => show({ page: "results" }), "link"), "."),
     since && h("p", { className: "soft" }, `Since ${niceDate(since)}: ${Object.entries(CHANGES).map(([kind, title]) => `${[...byStudent.values()].filter((c) => c.kind === kind).length} ${title.toLowerCase()}`).join(", ")}.`),
@@ -951,8 +952,9 @@ function weekPage() {
     ...fileNotices(),
     gradesToCheck(all),
     h("div", { className: "fields" }, field("Students I can see in a week", perWeek)),
+    plan.chosen.length > 0 && h("p", { className: "soft" }, ORDER.grades, beyond.length > 0 && ` ${plural(beyond.length, "other student")} likely to need more than a check-in ${beyond.length === 1 ? "is" : "are"} listed below.`),
     plan.chosen.length > 0 && h("ul", { className: "students" }, plan.chosen.map((e) => studentRow(e))),
-    studentGroup("Likely to need more than a check-in", beyond, { note: `${BEYOND} The most urgent come first.`, beyondGroup: true }),
+    studentGroup(GROUPS.beyond, beyond, { note: ORDER.beyond, open: beyond.length <= 5 }),
     studentGroup("Also missing the most school", absent),
     h("div", { className: "after" }, rest.map((t) => h("p", { className: "small soft" }, t)), button("See all students", () => show({ page: "list" }), "link")),
     h("h2", {}, since ? `What changed since ${niceDate(since)}` : "What changed"),
@@ -1060,7 +1062,7 @@ function listPage() {
     groups.replaceChildren(
       ...Object.entries(GROUPS).map(([group, title]) => {
         const members = shown.filter((x) => groupOf(x.result) === group);
-        return studentGroup(title, members, { heading: "h2", open: group === "grades" || words.length > 0 }) || "";
+        return studentGroup(title, members, { heading: "h2", open: group in ORDER || words.length > 0, note: ORDER[group] }) || "";
       }),
       shown.length ? "" : h("p", { className: "soft" }, "No students match."),
     );

@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "10",
+  version: "11",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -45,11 +45,10 @@ export const RULESET = {
     // made-up schools. "Can still pass" means needing no more than this
     // average on the remaining work, which is a guess.
     oneClass: { share: 0.3, maxNeeded: 95 },
-    // Who comes first on the check-in list: "score", those most likely to fail
-    // something, or "reach", those help could still change the most for.
-    // README.md compares the two. The choice is the project owner's.
-    listFirst: "score",
-    // How `reach` and `beyond` are worked out, see judge() in score.js.
+    // How `reach` and `beyond` are worked out, see judge() in score.js. The
+    // check-in list goes by these two: it starts with the students help could
+    // still change the most for, which the project's owner chose over starting
+    // with those most likely to fail. README.md compares the two.
     help: {
       // Points added to all work still to come when asking which classes could
       // still be passed. Not a measured effect of a check-in. 15 to 30 gave

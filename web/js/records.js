@@ -177,7 +177,7 @@ export function addPredictions(records, roster, scored) {
   });
 }
 
-// Filled in when the student is first put on the weekly list or opened.
+// Filled in when the student is first listed on the page for the week or opened.
 export function markShown(prediction) {
   if (prediction) prediction.shownOn ??= now();
 }

@@ -49,10 +49,11 @@ many students the counselor wants to see, a tenth of the file if `null`.
 see [Learning from past semesters](#learning-from-past-semesters).
 
 There are two lists. The **check-in list** holds students with a sign in their
-grades, most urgent first, with 3 of every 10 places kept for students failing
-just one class. It can also start with the students help could still change the
-most for, see [Who comes first](#who-comes-first). The **attendance list** holds
-students missing school, by share of days missed. A student can be on both.
+grades. It starts with those help could still change the most for, and keeps 3 of
+every 10 places for students failing just one class. Those who need more than a
+check-in come last, see [Who comes first](#who-comes-first). The **attendance
+list** holds students missing school, by share of days missed. A student can be on
+both.
 
 **result**: `{ studentId, level, order, flagged, keptPlace, score, reach, beyond,
 risk, attendance, reasons, missing, checkMarks }`
@@ -60,12 +61,12 @@ risk, attendance, reasons, missing, checkMarks }`
 | field | meaning |
 | --- | --- |
 | `level` | `strong_signs`, `some_signs`, `no_signs` or `not_enough_data`, over both kinds of sign |
-| `order` | place among everyone with a grades sign, ties share a place, `null` without one |
+| `order` | place among everyone with a grades sign, those marked `beyond` after the others. Ties share a place. `null` without a sign |
 | `flagged` | `order` is within the list length |
 | `keptPlace` | the student moved up into a kept place, ahead of someone who would otherwise come first |
 | `score` | the urgency: how likely the student is to fail something. For ordering only, not a probability. `null` with no marks and no history |
 | `reach` | how much help could still change, also for ordering only. `null` when `score` is |
-| `beyond` | `true` when better work from here on would probably not get the student through every class. They need more than a check-in, so show all of them |
+| `beyond` | `true` when better work from here on would probably not get the student through every class. They need more than a check-in, so show all of them in a list of their own |
 | `risk` | always `null` until the chance behind `score` has been checked on a US school |
 | `attendance` | `{ level, order, flagged }` for the attendance list |
 | `reasons` | `[{ code, rule, strength, values }]` |
@@ -143,8 +144,9 @@ high schools. Brazil is about 23,600 students at Rio de Janeiro's city schools,
 most of them in ninth grade, also set aside beforehand. There the question is who
 averages a failing mark over the two quarters of a semester in one of three
 subjects. The results for China and Portugal are from version 6. Later versions
-give the same ones to 0.1 points, because they only change who comes first, what
-happens where marks start over, and what is usual in a class without a mark.
+give the same ones to 0.1 points, because they only change what happens where marks
+start over, what is usual in a class without a mark, and who comes first, which is
+not by `score` [since version 11](#who-comes-first).
 
 The US colleges are two in a practice sample of university records from 1988 to
 2018, with half of the students set aside beforehand, or 137,000 semesters. Those
@@ -247,32 +249,45 @@ quarter. So the website asks when the files do not say.
 ## Who comes first
 
 The students most likely to fail are often so far behind that a check-in cannot
-get them through, while others would pass with a little help. So the same
-estimates answer a second question. `reach` adds 25 points to all work still to
-come and counts how many classes that would turn from failed to passed, on
-average, plus the chance that it gets the student through all of them. It is
-small for a student who is fine and for one who is too far behind.
+get them through, while others would pass with a little help. So the list does not
+start with the highest `score`. The same estimates answer a second question:
+`reach` adds 25 points to all work still to come and counts how many classes that
+would turn from failed to passed, on average, plus the chance that it gets the
+student through all of them. It is small for a student who is fine and for one who
+is too far behind.
 
-`settings.listFirst` says whether the check-in list starts with the highest
-`score` or the highest `reach`. It is `"score"` for now. This is a choice about
-whom to help, not something a test can settle, but the difference can be
-measured. A whole semester in 120 made-up schools with 350 students and ten
-check-ins a week:
+1. The list starts with the highest `reach`.
+2. Students marked `beyond` come after everyone else, the highest `score` first.
+   They are at least 90% likely to fail something even with those 25 points, and
+   without help 98% to 100% of them did, in every set of records. The federal
+   [guide on dropout prevention](https://ies.ed.gov/ncee/WWC/PracticeGuide/24) asks
+   for something else for them: intensive, individual support from one adult who
+   follows them closely.
 
-| | By `score` | By `reach` |
+Whom to help first is a choice, made by the project's owner, and not something a
+test can settle. But the difference can be measured. A whole semester in 60 made-up
+schools with 350 students and ten check-ins a week, against version 10, which
+started with those most likely to fail:
+
+| | Most likely to fail first | Most to gain first |
 | --- | --- | --- |
-| Failing students who then pass everything, if a check-in adds 5 points to later work | 12.8% | 15.1% |
-| If it adds 10 points | 29.5% | 34.7% |
-| If it adds 15 points, but only in the two classes nearest the line | 22.2% | 25.9% |
-| If it adds 10 points for a student with one F, and 2 less for each other F | 24.5% | 27.5% |
-| If it adds 10 points for a student with one F, and 3 more for each other F | 39.8% | 45.7% |
-| Check-ins that go to students who would fail a class without one | 87% to 89% | 83% to 86% |
+| Failing students who then pass everything, if a check-in adds 5 points to later work | 11.4% | 14.8% |
+| If it adds 10 points | 25.0% | 32.2% |
+| If it adds 15 points, but only in the two classes nearest the line | 19.7% | 26.3% |
+| If it adds 10 points for a student with one F, and 2 less for each other F | 21.1% | 26.7% |
+| If it adds 10 points for a student with one F, and 3 more for each other F | 32.8% | 40.7% |
+| Check-ins that go to students who would fail a class without one | 87% to 89% | 80% to 83% |
+| Failing students who are neither seen nor listed as needing more, if a check-in changes nothing | 15% | 10% |
 
 On real records the gap is wider, because more students there are far behind. If
 the first tenth of Rio's students after the first quarter did 10 points better
-from then on, 2 of 100 would get through everything by `score` and 31 by
-`reach`. In Ningbo it was 15 and 23. **How much a check-in helps is assumed here.
+from then on, 2 of 100 would get through everything in version 10 and 30 in this
+one. In Ningbo it was 15 and 24. **How much a check-in helps is assumed here.
 Nobody has measured it for this tool.**
+
+One result is that a student whose marks get worse can move down the list, because
+help can then change less. Their `score` still goes up, and once they are marked
+`beyond` they belong to the students a page lists apart.
 
 Others have found the same pattern. In a [trial with 53,000 US college
 students](https://arxiv.org/abs/2310.08672), reminding those least likely to act
@@ -280,12 +295,6 @@ did very poorly, and starting with those in the middle did best. In a [trial in 
 US high schools](https://ies.ed.gov/use-work/resource-library/report/impact-study/getting-students-track-graduation-impacts-early-warning-intervention-and-monitoring-system-after-one),
 an early warning system cut the share of students failing a class from 26% to 21%,
 with no clear effect on low GPAs.
-
-Students marked `beyond` are at least 90% likely to fail something even with those
-25 points. Without help, 98% to 100% of them did, in every set of records. The
-federal [guide on dropout
-prevention](https://ies.ed.gov/ncee/WWC/PracticeGuide/24) asks for something else
-for them: intensive, individual support from one adult who follows them closely.
 
 ## Learning from past semesters
 
@@ -340,23 +349,19 @@ learning. In 2 of the 188 it was clearly further off than before.
 
 ## Kept places
 
-Students failing three or more classes would otherwise fill most of a short
-list, and students failing one class they could still pass would be missed. So
-at least 3 of every 10 places, counted from the top, go to students failing
-exactly one class who need an average of 95 or less to pass it. When this was
-added (version 3), it listed 61% of such students who went on to fail on made-up
-schools, up from 38%, while the share of listed students who went on to fail fell
-from 83% to 78%. In the Brazilian records the price was smaller, 0.6 to 1.2 points
-on a list of 10%.
+Help can change more for a student failing three classes than for one failing a
+single class, so on a short list the second would often be missed. At least 3 of
+every 10 places, counted from the top, go to students failing exactly one class
+who need an average of 95 or less to pass it, and who are not marked `beyond`.
 
-Over a whole semester the kept places pay off. In 60 made-up schools with 350
-students and ten check-ins a week, they raised the share of failing students seen
-at least once from 58% to 66%. For those who failed just one class it went from
-32% to 56%, and for those who failed three or more from 88% to 80%.
+They mattered more when the list started with those most likely to fail. In the 60
+made-up schools above they now raise the share of students failing one class who
+are seen at least once from 54% to 56%. Under four of the five guesses 0.4 to 2.3
+points more of the failing students then pass everything, and under the last one
+0.4 points fewer.
 
 One result is that a student who starts failing a second class can move down
-the list, because the kept places are no longer for them. Their `score` still
-goes up.
+the list, because the kept places are no longer for them.
 
 `evaluate.js` compares past flags with what happened, for each grade and
 separately for students who were helped. Help that works makes a correct flag
