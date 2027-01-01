@@ -4,7 +4,7 @@
 import { BEYOND, absenceText, checkText, gpaText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, settled, verdict } from "./backtest.js";
 import { CHANGES, allChanges, isFailing } from "./changes.js";
-import { EARLIER, FIELDS, gradesWholeYear, hasSemesters, mappingProblems, needsSchoolDays, readTable, readTables, usePeriods } from "./columns.js";
+import { EARLIER, FIELDS, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
 import { addFinals, finalsOf, helpedIn, lookBack, termsIn } from "./ended.js";
@@ -378,27 +378,23 @@ function testPage() {
     h("div", { className: "row" }, filePicker("Choose files", "", pick("files"))),
     chosen("files"),
     h("h2", {}, "2. Final grades"),
-    h("p", {}, "The grade each class ended with. It can be the same file. One export with every quarter and semester grade of a past year is enough for both steps."),
+    h("p", {}, "The grade each class ended with. It can be the same file. One export with every quarter and semester grade is enough for both steps. If it goes back a few years, as stored grades and transcripts do, you can also test the first day of a semester, before there were any grades."),
     h("div", { className: "row" }, filePicker("Choose files", "", pick("finals"))),
     chosen("finals"),
-    test.semesters.length > 0 && !test.semesters.at(-1).wholeYear && bothSemesters() && h("p", { className: "soft" }, "These files have both semesters. To test the other one, press Continue and enter a date from it."),
+    test.semesters.length > 0 && moreSemesters() && h("p", { className: "soft" }, `These files have more than one ${spanOf(test.semesters.at(-1))}. To test another one, press Continue and enter a date from it.`),
     h("div", { className: "row after" }, button("Continue", () => (test.files.length && test.finals.length ? next(test.files, test.finals, {}, false) : problem(new FileProblem("Choose both sets of files first."))), "main"), button("Try it with made-up students", madeUp)),
   ];
 }
 
-const VERDICT = {
-  better: "The list did better than sorting by number of Fs",
-  same: "The list did about as well as sorting by number of Fs",
-  worse: "The list did worse than sorting by number of Fs",
-};
+const VERDICT = { better: "did better than", same: "did about as well as", worse: "did worse than" };
 
 const headings = (...names) => h("thead", {}, h("tr", {}, names.map((n) => h("th", { scope: "col" }, n))));
 const line = (name, ...values) => h("tr", {}, h("th", { scope: "row" }, name), values.map((v) => h("td", {}, v)));
 
-// Files with the grades of both semesters stay chosen for the next test.
-const bothSemesters = () => test.files.length > 0 && test.finals.length > 0 && [...test.files, ...test.finals].every(hasSemesters);
+// Files with the grades of more than one semester stay chosen for the next test.
+const moreSemesters = () => test.files.length > 0 && test.finals.length > 0 && [...test.files, ...test.finals].every(hasSemesters);
 function testAnother() {
-  test = { ...test, ...(!bothSemesters() && { files: [], finals: [] }), done: null };
+  test = { ...test, ...(!moreSemesters() && { files: [], finals: [] }), done: null };
   show({ page: "test" });
 }
 
@@ -448,6 +444,7 @@ function testedPage() {
   const { result: r, settings, has, issues, sample, learned, own, semesters, helped = 0 } = test.done;
   const of = (n, total) => `${Math.round(n)} (${percent(Math.round(n) / total)})`;
   const longest = r.lists.at(-1)?.length;
+  const span = spanOf(settings);
   const text = backtestText(r, settings, has, { learned, helped });
   const copy = async () => {
     try {
@@ -459,17 +456,18 @@ function testedPage() {
   };
   return [
     button("Back", () => history.back(), "link"),
-    h("h1", {}, VERDICT[verdict(r)] ?? "Too few students to compare the two lists"),
+    h("h1", {}, verdict(r) ? `The list ${VERDICT[verdict(r)]} sorting by ${r.early ? `last ${span}'s` : "number of"} Fs` : "Too few students to compare the two lists"),
     h("p", { className: "soft" }, `${sample ? "Made-up students. " : ""}${plural(r.students, "student")} with both, ${r.failed} of whom failed a class. Records from ${niceDate(settings.recordsDate)}.${r.unmatched ? ` ${plural(r.unmatched, "student")} had no final grade and ${r.unmatched === 1 ? "was" : "were"} left out.` : ""}`),
+    r.early && h("p", { className: "soft" }, "Nobody had a grade yet, so both lists rest on what was known from before."),
     helped > 0 && h("p", { className: "soft" }, `You helped ${helped} of them. Those who then passed count as passed here, so the list may have been right more often than this shows.`),
     r.lists.length > 0 &&
       h(
         "table",
         { className: "numbers" },
-        headings("Went on to fail a class", "This list", "Most Fs first"),
+        headings("Went on to fail a class", "This list", r.early ? `Last ${span}'s Fs first` : "Most Fs first"),
         h("tbody", {}, r.lists.map((l) => line(`Of the first ${l.length} students`, of(l.list, l.length), of(l.simple, l.length))), r.order && line("Pairs of students in the right order", percent(r.order.list), percent(r.order.simple))),
       ),
-    h("p", { className: "small soft after" }, "This list has the students most likely to fail a class first. The weekly list uses the same estimate, but starts with those a check-in can still help the most. Most Fs first is the list you could make without this tool: students failing the most classes, then the lowest grade. A pair is one student who failed a class and one who did not. It is in the right order when the one who failed is higher on the list."),
+    h("p", { className: "small soft after" }, `This list has the students most likely to fail a class first. The weekly list uses the same estimate, but starts with those a check-in can still help the most. ${r.early ? `Last ${span}'s Fs first is the list you could make without this tool: students who failed the most classes last ${span}, then the lowest GPA.` : "Most Fs first is the list you could make without this tool: students failing the most classes, then the lowest grade."} A pair is one student who failed a class and one who did not. It is in the right order when the one who failed is higher on the list.`),
     r.noSign > 0 && h("p", {}, `${r.noSign} of the ${plural(r.failed, "student")} who failed a class had no warning sign in these records.`),
     r.byGrade.length > 1 && h("h2", {}, "By grade level"),
     r.byGrade.length > 1 && h("table", { className: "numbers" }, headings("Grade", "Students", "Failed a class", `Of those, in the first ${longest}`), h("tbody", {}, r.byGrade.map((g) => line(g.level, g.students, g.failed, g.caught)))),
@@ -512,7 +510,7 @@ function checkPage() {
     matchPeriods(table);
   };
 
-  const ofFinals = ["studentId", "course", "grade", ...EARLIER, "period"];
+  const ofFinals = ["studentId", "course", "grade", ...EARLIER, "schoolYear", "period"];
   const columnsOf = (fields, title) => (table) => {
     const { headers, rows } = table.wide ?? table;
     const options = [[-1, "Not in this file"], ...headers.map((name, i) => [i, name])];
@@ -534,7 +532,7 @@ function checkPage() {
         return show({ page: "check" }, { push: false, keepPlace: true });
       }
       if (key === "grade" && column < 0) for (const earlier of EARLIER) mapping[earlier] = -1;
-      else if (key === "grade" || key === "period") matchPeriods(table, mapping.period >= 0 ? table.periods?.now : key === "grade" ? column : undefined);
+      else if (["grade", "period", "schoolYear"].includes(key)) matchPeriods(table, mapping.period >= 0 ? table.periods?.now : key === "grade" ? column : undefined);
       refresh();
     };
     const chooser = ({ key, label }) => {
@@ -558,15 +556,32 @@ function checkPage() {
     const usable = fields.filter((f) => !(table.wide && OF_EACH.includes(f.key)) && !(table.mapping.grade >= 0 && OF_DAYS.includes(f.key)) && !spare(f.key));
     const averaged = h("p", { className: "small soft" }, `This file has no grade for the whole ${spanOf(settings)}, so the average of its grading periods is used.`);
     updates.push(() => (averaged.hidden = !(table.mapping.earlierGrade >= 0 || table.periods?.earlier.length)));
+    const older = h("p", { className: "small soft" });
+    updates.push(() => {
+      const { rows: old, later, from, to } = table.past ?? {};
+      older.hidden = !table.past;
+      older.textContent = [
+        old?.size && (isFinal ? "Grades from earlier school years are not used."
+          : `Grades from ${from === to ? to : `${from} to ${to}`} are from before this school year. They tell how last ${spanOf(settings)} ended, how many classes a student failed before it, and a GPA if the files have none.`),
+        later?.size && `${plural(later.size, "row")} from after this school year ${later.size === 1 ? "is" : "are"} left out.`,
+      ].filter(Boolean).join(" ");
+    });
+    const listOnly = h("p", { className: "small soft" });
+    updates.push(() => {
+      listOnly.hidden = isFinal || hasData(table) || !tables.some(hasData);
+      listOnly.textContent = `This file has no grades or attendance, so it only says who is a student now${table.mapping.course >= 0 ? " and which classes they take" : ""}.`;
+    });
     const found = usable.filter(shown);
     const rest = usable.filter((f) => !shown(f));
     return [
       h("h2", {}, title, table.name, h("span", { className: "count" }, `, ${plural(rows.length, "row")}`)),
       h("div", { className: "fields" }, found.flatMap(chooser), table.wide && newestPeriod(table)),
       isFinal && averaged,
+      older,
+      listOnly,
       ...(table.wide ? classChoices(table, example) : []),
       codeChoices(table),
-      rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.flatMap(chooser))),
+      rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }, tables).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.flatMap(chooser))),
     ];
   };
   // In a file with a column for each class, which columns those are.
@@ -619,8 +634,12 @@ function checkPage() {
       box.hidden = table.mapping.period < 0 || !table.periods?.found.length;
       if (box.hidden) return;
       const { now, earlier, last, found } = table.periods;
-      if (!names.length || control.options.length !== found.length) control.replaceChildren(...found.map((p) => h("option", { value: p.key }, p.label)));
-      control.value = now;
+      // In the first weeks after New Year, only the counselor knows whether the fall is over.
+      const begins = now === null || (!finals && !settings.wholeYear && /-0[12]-/.test(settings.recordsDate));
+      if (!names.length || control.options.length !== found.length + begins) {
+        control.replaceChildren(...found.map((p) => h("option", { value: p.key }, p.label)), ...(begins ? [h("option", { value: "" }, "None yet")] : []));
+      }
+      control.value = now ?? "";
       const label = (key) => found.find((p) => p.key === key).label;
       hint.textContent = [earlier.length && `${isFinal ? "Averaged with" : `Earlier this ${spanOf(settings)}`}: ${[...new Set(earlier)].map(label).join(", ")}.`, last && `Last semester: ${label(last)}.`].filter(Boolean).join(" ") || "\u00a0";
     });
@@ -669,6 +688,8 @@ function checkPage() {
     if (!pending.startEntered) settings.termStarts = firstDay.value = starts || (firstDayField.hidden ? "" : guessStart(tables, settings));
   });
 
+  const firstDayHint = h("p", { className: "small soft" }, `To test the list before there were any grades, enter the first day of a ${spanOf(settings)}. With a later date, grades from the grading periods that had ended by then count.`);
+  updates.push(() => (firstDayHint.hidden = !tables.some((t) => t.past?.rows.size)));
   const days = field("School days so far", input("schoolDays", { type: "number", min: 1, max: 366 }));
   const daysHint = h("p", { className: "small soft" });
   // Not asked for when the file counts the days itself.
@@ -732,7 +753,7 @@ function checkPage() {
     }
   };
 
-  const finalGrades = () => settled(buildRoster(finals.map((t) => ({ ...t, mapping: Object.fromEntries(FIELDS.map(({ key }) => [key, ofFinals.includes(key) ? t.mapping[key] : -1])) })), settings));
+  const finalGrades = () => settled(buildRoster(finals.map((t) => ({ ...t, past: onlyThisYear(t.past), mapping: Object.fromEntries(FIELDS.map(({ key }) => [key, ofFinals.includes(key) ? t.mapping[key] : -1])) })), settings));
 
   const showTest = (roster, ended) => {
     const result = backtest(roster, scoreRoster(roster, null), ended);
@@ -778,6 +799,7 @@ function checkPage() {
       startField,
     ),
     !closing && daysHint,
+    finals && firstDayHint,
     !closing && h("p", { className: "small soft" }, `The last day shows how much time is left to raise a grade. Without it, a ${spanOf(settings)} of ${usualTermDays(settings.wholeYear) ?? RULESET.settings.termDays} school days is assumed.`),
     !closing && startHint,
     h("div", { className: "row" }, button(closing ? "Record final grades" : finals ? "Show how it did" : "Show this week", confirm, "main"), button("Cancel", () => {
@@ -1193,6 +1215,7 @@ function studentPage(index) {
     student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${gpaText(student.prior.gpa)}`),
     prior?.attendanceRate != null && h("p", { className: "after" }, `Attendance before this ${spanOf(settings)}: ${Math.round(prior.attendanceRate * 1000) / 10}%`),
     lastGrades.length > 0 && h("p", { className: "after" }, `Grades last ${spanOf(settings)}: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
+    prior?.failedEarlier > 0 && h("p", { className: "after" }, `Classes failed before last ${spanOf(settings)}: ${prior.failedEarlier}`),
     h("h2", {}, "How the term ended"),
     h("p", { className: "soft" }, `This is filled in for every student when you open final grades under ${resultsTitle(settings)}. You can also enter it here.`),
     h("form", { onsubmit: addOutcome }, h("div", { className: "fields" }, field("Result", ended), counts), h("button", { type: "submit" }, "Record result")),

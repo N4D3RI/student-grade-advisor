@@ -3,10 +3,11 @@
 
 import { semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { NOT_GRADED, NO_GRADE, plain } from "./cells.js";
-import { EARLIER, useOfRow } from "./columns.js";
+import { NOT_GRADED, NO_GRADE, largest, plain } from "./cells.js";
+import { EARLIER, gradesInPast, hasData, meetsIn, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
+import { usePast } from "./past.js";
 import { periodDays } from "./periods.js";
 import { guessSchoolDays, termLength, weekdaysAfter } from "./schoolyear.js";
 
@@ -45,6 +46,13 @@ function number(text) {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null;
 }
 
+// The grade level in a cell, such as "9", "09", "9th grade" or "Freshman", or null.
+function levelIn(text) {
+  const named = ["freshman", "sophomore", "junior", "senior"].indexOf(text.toLowerCase());
+  const level = named >= 0 ? 9 + named : Number(/^(?:grade\s*)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*grade)?$/i.exec(text)?.[1]);
+  return level >= 1 && level <= 12 ? level : null;
+}
+
 // Each student has the shape the scoring module takes, plus a name and the ID as written, which
 // scoring never sees:
 // { studentId, shownId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
@@ -60,22 +68,36 @@ export function buildRoster(tables, given) {
   const dropped = new Set(); // classes left or passed
   const averaged = new Set(); // students whose days missed are the average of their classes
   const lists = []; // files that only have absences
+  const planned = new Map(); // the classes of each student where a file says no more about them
+  const past = new Map(); // what files with earlier school years say about each student
+  const here = { any: new Set(), listed: new Set() }; // students in this year's files, and in those that list them all
   const readId = idReader(tables);
 
   for (const table of tables) {
     const { mapping: m, rows } = table;
     issues.push(...(table.notes ?? []));
     // In a file with a row for each grading period, what each row's grade is for.
-    const useOf = isDaily(table) ? () => "none" : m.period >= 0 && table.periods ? useOfRow(table) : () => "now";
+    const meets = m.course >= 0 && !hasData(table) ? meetsIn(table, settings) : null;
+    const useOf = meets ? (row) => (meets(row) ? "listed" : null) : isDaily(table) ? () => "none" : m.period >= 0 && table.periods ? useOfRow(table) : table.past?.ended ? () => "listed" : () => "now";
+    const inPast = table.past?.rows.size ? gradesInPast(table) : null;
+    // A file of absences can leave out those who were never absent.
+    const listsAll = !inPast && !isDaily(table) && (m.grade >= 0 || ["daysAbsent", "attendanceRate"].every((key) => m[key] < 0));
+    const unread = new Map(); // codes in earlier years that stand for no grade known here
     const wholeYear = [];
     const absences = new Map();
-    const written = (row, key) => (m[key] >= 0 ? (row.cells[m[key]] ?? "").trim() : "");
+    // `key` is the name of a field, or the number of a column.
+    const written = (row, key) => (row.cells[typeof key === "number" ? key : m[key]] ?? "").trim();
     // Excel can export 85% as 0.85.
     const values = (key) => rows.map((r) => number(written(r, key))).filter((n) => n !== null);
-    const shares = new Set(["grade", ...EARLIER, "lastGrade"].filter((key) => values(key).some((n) => n % 1) && values(key).every((n) => n <= 1)));
+    const shares = new Map();
+    const isShare = (key) => {
+      if (typeof key !== "number" && !["grade", ...EARLIER, "lastGrade"].includes(key)) return false;
+      if (!shares.has(key)) shares.set(key, values(key).some((n) => n % 1) && values(key).every((n) => n <= 1));
+      return shares.get(key);
+    };
     const get = (row, key) => {
       const text = written(row, key);
-      return shares.has(key) && number(text) !== null ? String(Number((number(text) * 100).toFixed(4))) : text;
+      return isShare(key) && number(text) !== null ? String(Number((number(text) * 100).toFixed(4))) : text;
     };
     const report = (row, what) => issues.push(`${table.name}, line ${row.line}: ${what}`);
 
@@ -95,6 +117,7 @@ export function buildRoster(tables, given) {
     const lastYear = plain(table.headers[m.lastAttendance] ?? "").match(/\babs/) ? "days" : highest("lastAttendance") <= 1 ? "share" : "percent";
 
     for (const row of rows) {
+      if (table.past?.later.has(row)) continue;
       const shownId = shownIdIn(row);
       const id = readId(shownId);
       if (!id) {
@@ -114,9 +137,14 @@ export function buildRoster(tables, given) {
       const name = get(row, "name") || [get(row, "firstName"), get(row, "lastName")].filter(Boolean).join(" ");
       if (name && s.name && !samePerson(name, s.name)) report(row, `student ID ${id} is used for both ${s.name} and ${name}. Check the file.`);
       s.name ||= name;
+      if (table.past?.rows.has(row)) {
+        readPast(row, s, get, table.past.rows.get(row), inPast(row), unread);
+        continue;
+      }
+      here.any.add(s);
+      if (listsAll) here.listed.add(s);
       const level = get(row, "gradeLevel");
-      const year = Number(level.replace(/^grade\s+/i, "").replace(/th$/i, ""));
-      if (level && Number.isInteger(year) && year >= 1 && year <= 12) s.gradeLevel ??= year;
+      if (level && levelIn(level)) s.gradeLevel ??= levelIn(level);
       else if (level) report(row, `grade level "${level}" could not be read.`);
 
       const use = row.noClass ? "none" : useOf(row);
@@ -126,16 +154,20 @@ export function buildRoster(tables, given) {
       EARLIER.forEach((key, place) => m[key] >= 0 && readEarlier(row, s, get, report, key, place));
       if (use === "now" && m.grade >= 0) readGrade(row, s, get, report);
       if (use === "year") wholeYear.push([row, s]);
+      if (use === "listed") planned.set(s, (planned.get(s) ?? new Set()).add(courseName(row, get)));
       if (["now", "year", "none"].includes(use)) readAttendance(row, s, get, report, rateScale, absences);
       for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
       readLastAttendance(row, s, get, report, lastYear);
     }
     // A class that is only graded for the whole year has no other row.
     for (const [row, s] of wholeYear) if (!s.courses.some((c) => c.name === courseName(row, get))) readGrade(row, s, get, report);
+    if (unread.size) issues.push(`${table.name}: ${[...unread.values()].reduce((a, b) => a + b)} grades from earlier years could not be read and were left out: ${[...unread.keys()].slice(0, 10).join(", ")}.`);
     if (isDaily(table)) readDays(table, absences, (row) => readId(shownIdIn(row)));
     useAttendance(table, absences);
   }
+  for (const [s, names] of planned) if (!s.courses.length) s.courses = [...names].map((name) => ({ name, mark: null }));
   absentNever();
+  useEarlierYears();
 
   // A number from 0 to 120, a letter, or null when there is no grade or it cannot be read.
   function readMark(row, key, get, report) {
@@ -179,6 +211,52 @@ export function buildRoster(tables, given) {
       if (before.mark !== null) report(row, `${name} appears more than once for student ${s.studentId}. The later grade, ${mark}, was used.`);
       before.mark = mark;
     }
+  }
+
+  // A row from an earlier school year. Its grade level is the one from then.
+  function readPast(row, s, get, year, places, unread) {
+    if (!past.has(s)) past.set(s, { grades: [], gpas: new Set(), year: 0, levels: new Map() });
+    const known = past.get(s);
+    for (const { column, ...place } of places) {
+      const text = get(row, column).toUpperCase();
+      if (NOT_GRADED.has(text)) continue;
+      const mark = readMark(row, column, get, () => unread.set(text, (unread.get(text) ?? 0) + 1));
+      if (mark !== null) known.grades.push({ year, ...place, name: courseName(row, get), mark });
+    }
+    const gpa = number(get(row, "gpa"));
+    if (gpa !== null && gpa >= 0 && gpa <= 5) known.gpas.add(gpa);
+    if (year > known.year) Object.assign(known, { year, levels: new Map() });
+    const level = year === known.year ? levelIn(get(row, "gradeLevel")) : null;
+    if (level) known.levels.set(level, (known.levels.get(level) ?? 0) + 1);
+  }
+
+  // Fills in what the rest of the files leave out. Somebody who is only in earlier years has left when
+  // the files say who is here. Otherwise those with grades from the newest year are, except for seniors.
+  function useEarlierYears() {
+    if (!past.size) return;
+    const newest = largest([...past.values()].map((p) => p.year));
+    const { now, to } = tables.find((t) => t.past && [...t.past.rows.values()].includes(newest)).past;
+    const were = [...past.values()].filter((p) => p.year === newest).length;
+    const known = here.listed.size > 0 || here.any.size >= were / 2;
+    // A GPA that changes from row to row is not the one from before this semester.
+    for (const [s, { gpas }] of past) if (gpas.size === 1) s.prior.gpa ??= [...gpas][0];
+    usePast(new Map([...past].map(([s, { grades }]) => [s, grades])), settings);
+    let [left, moved] = [0, 0];
+    for (const [id, s] of students) {
+      const { year, levels = [] } = past.get(s) ?? {};
+      // Summer school can already have the next one, so the level on most rows counts.
+      const level = [...levels].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
+      const graduated = level === 12 && year === now - 1;
+      if (!here.any.has(s) && (known || year !== newest || graduated)) {
+        students.delete(id);
+        left++;
+      } else if (s.gradeLevel === null && level && level < 12 && year === now - 1) {
+        s.gradeLevel = level + 1;
+        moved++;
+      }
+    }
+    if (left) issues.push(`${left} ${left === 1 ? "student" : "students"} ${known ? "only in grades from earlier school years" : `who had no grades in ${to}, or were in grade 12 then,`} ${left === 1 ? "is" : "are"} not on the list.`);
+    if (moved) issues.push(`Grade levels are the ones from ${to}, plus one.`);
   }
 
   // Collects what each row says, because some files count the days missed in each class.

@@ -21,6 +21,12 @@ function mostFailing(courses, passingMark) {
   return margins.length ? margins.filter((m) => m < 0).length * 1000 - Math.min(...margins) : -Infinity;
 }
 
+// The same before there are any grades: most classes failed last semester first, then the lowest GPA.
+function mostFailedBefore({ gpa = null, failedClasses = null, courses = [] } = {}, passingMark) {
+  const failed = failedClasses ?? (courses.length ? courses.filter((c) => isFailing(c.mark, passingMark)).length : null);
+  return failed === null && gpa === null ? -Infinity : (failed ?? 0) * 1000 - (gpa ?? 0);
+}
+
 // true when a student failed something, but nothing by more than NARROW points. A letter does not
 // say by how much, so then it is null.
 function failedNarrowly(marks, passingMark) {
@@ -76,6 +82,8 @@ export function backtest({ students, settings }, scored, finals) {
   const { passingMark } = settings;
   const ended = finalMarks(finals);
   const context = contextOf(settings);
+  const marks = (student) => marksIn({ ...context, ...student });
+  const early = !students.some((s) => marks(s).some((c) => c.mark !== null));
   const rows = students.flatMap((student, i) => {
     const { studentId, gradeLevel } = student;
     const final = ended.get(studentId);
@@ -90,7 +98,7 @@ export function backtest({ students, settings }, scored, finals) {
       beyond,
       listed: order !== null,
       sign: reasons.length > 0,
-      simple: mostFailing(marksIn({ ...context, ...student }), passingMark),
+      simple: early ? mostFailedBefore(student.prior, passingMark) : mostFailing(marks(student), passingMark),
     }];
   });
 
@@ -109,6 +117,7 @@ export function backtest({ students, settings }, scored, finals) {
 
   return {
     version: scored.scorer.version,
+    early, // nobody had a grade yet
     students: rows.length,
     failed: failed.length,
     unmatched: students.length - rows.length,
@@ -149,16 +158,17 @@ export function backtestText(result, { recordsDate, schoolDays, termDays, passin
   const r = result;
   const span = wholeYear ? "school year" : "semester";
   const points = (x) => Math.round(x * 1000) / 10;
+  const most = `the most Fs ${r.early ? `last ${span} ` : ""}first`;
   const lines = [
     `Check-in scoring on a past ${span}`,
-    `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school days into a term of ${termDays ?? usualTermDays(wholeYear) ?? RULESET.settings.termDays}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
+    `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school ${schoolDays === 1 ? "day" : "days"} into a term of ${termDays ?? usualTermDays(wholeYear) ?? RULESET.settings.termDays}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
     `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.${helped ? ` Got help during the ${span}: ${helped}.` : ""}`,
-    ...r.lists.map((l) => `First ${l.length} students by chance of failing: ${Math.round(l.list)} failed a class. With the most Fs first: ${Math.round(l.simple)}.`),
+    ...r.lists.map((l) => `First ${l.length} students by chance of failing: ${Math.round(l.list)} failed a class. With ${most}: ${Math.round(l.simple)}.`),
   ];
-  if (r.order) lines.push(`A student who failed ranked above one who did not: ${points(r.order.list)}%. With the most Fs first: ${points(r.order.simple)}%. Margin of error on the difference: ${points(r.order.margin)}.`);
+  if (r.order) lines.push(`A student who failed ranked above one who did not: ${points(r.order.list)}%. With ${most}: ${points(r.order.simple)}%. Margin of error on the difference: ${points(r.order.margin)}.`);
   if (r.narrow) {
     const { length, failed, reach, list, simple } = Object.fromEntries(Object.entries(r.narrow).map(([key, n]) => [key, Math.round(n)]));
-    lines.push(`First ${length} students by what a check-in could change: ${failed} failed a class. Failed by ${NARROW} points or less in every class they failed: ${reach}, against ${list} of the first ${length} by chance of failing and ${simple} with the most Fs first.`);
+    lines.push(`First ${length} students by what a check-in could change: ${failed} failed a class. Failed by ${NARROW} points or less in every class they failed: ${reach}, against ${list} of the first ${length} by chance of failing and ${simple} with ${most}.`);
   }
   if (r.beyond) lines.push(`Marked as likely to need more than a check-in: ${r.beyond.students}, of whom ${r.beyond.failed} failed a class.`);
   for (const g of r.byGrade) lines.push(`Grade ${g.level}: ${g.students} students, ${g.failed} failed, ${g.caught} of them in the first ${r.lists.at(-1)?.length ?? 0}.`);

@@ -195,7 +195,7 @@ test("roster: last semester's grades can be a column, or a file of their own", (
   assert.deepEqual(mappingProblems([table], SETTINGS), []);
   const both = buildRoster([readTable("now.csv", "ID,Course,Score\n1,Art,80"), table], SETTINGS).students[0];
   assert.deepEqual([both.courses, both.prior.courses], [[course("Art", 80)], [course("Art", 55), course("Civics", 70)]]);
-  assert.deepEqual(score(r).results[0].reasons.map((r) => reasonText(r)), ["Was failing 2 classes in last semester's records: Math (F), Art (55%)"]);
+  assert.deepEqual(score(r).results[0].reasons.map((r) => reasonText(r)), ["Failing grades in 2 classes last semester: Math (F), Art (55%)"]);
 });
 
 test("roster: a very long file can be read", () => {
@@ -493,7 +493,7 @@ test("records: last term's records count this term, unless they are old or the f
   assert.deepEqual(first.students[0].prior.courses, [], "what was read from the file is left as it was");
   const { results } = score(log.forThisTerm(first, records));
   assert.ok(results[0].score > score(first).results[0].score);
-  assert.deepEqual(results[0].reasons.map((r) => reasonText(r)), ["Was failing 1 class in last semester's records: Algebra 1A (50%)"]);
+  assert.deepEqual(results[0].reasons.map((r) => reasonText(r)), ["Failing grade in 1 class last semester: Algebra 1A (50%)"]);
 
   open(first);
   assert.equal(prior(spring("2027-06-07")).courses.length, 2, "and for the whole term");

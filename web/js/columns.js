@@ -1,9 +1,9 @@
 // Works out which column holds what. The counselor always sees and can change the result.
 
-import { NOT_GRADED, NO_GRADE, cell, isGrade, isLetter, isPercent, percents, plain } from "./cells.js";
+import { NOT_GRADED, NO_GRADE, cell, isGrade, isLetter, isPercent, largest, percents, plain } from "./cells.js";
 import { FileProblem, parseCsv } from "./csv.js";
 import { dateReader } from "./days.js";
-import { namesWholeYear, periodOf, planPeriods } from "./schoolyear.js";
+import { namesWholeYear, periodOf, placesOf, planPeriods, schoolYearIn } from "./schoolyear.js";
 import { classColumns, hasClassColumns, useClassColumns } from "./wide.js";
 
 // Better than nothing for telling one class from another.
@@ -22,8 +22,9 @@ export const FIELDS = [
   { key: "gradeLevel", label: "Grade level", names: ["grade level", "gradelevel", "student grade level", "current grade level", "year level", "grade lvl", "grd lvl", "gr lvl", "gr level", "grd", "gr", "year in school"], like: /\b(grade|gr|grd) ?(level|lvl)\b/ },
   { key: "course", label: "Class", names: ["course name", "class name", "course title", "class title", "course description", "class description", "course desc", "course short description", "course long name", "course", "class", "subject", ...NUMBERED], like: /\b(course|class|subject|section)\b.*\b(name|title|desc|description)\b/ },
   { key: "grade", label: "Class grade", names: ["current grade", "course grade", "class grade", "percent", "percentage", "average", "mark", "score", "current score", "current percent", "current mark", "posted grade", "in progress grade", "final grade", "final score", "final percent", "current average", "grade percent", "letter grade", "course average", "class average", "quarter grade", "semester grade", "semester average", "progress grade", "midterm grade", "numeric grade"], like: /\b(current|running|overall|progress|posted|class|course|calculated)\b.*\b(grade|percent|pct|score|average|avg|mark)\b/ },
-  { key: "period", label: "Grading period", names: ["grading period", "marking period", "reporting period", "store code", "storecode", "term code", "term", "term name", "grading task", "task name", "semester", "quarter", "trimester", "cycle", "final grade name"] },
+  { key: "period", label: "Grading period", names: ["grading period", "marking period", "reporting period", "store code", "storecode", "term code", "term", "term name", "grading task", "task name", "semester", "quarter", "trimester", "cycle", "final grade name", "actual term", "ending term", "end term"] },
   ...EARLIER.map((key, i) => ({ key, label: i ? "Another earlier grading period" : "Earlier grading period", names: [] })),
+  { key: "schoolYear", label: "School year", names: ["school year", "academic year", "school yr", "sch year", "sch yr", "school year name", "year name", "term id", "year id", "ending year", "end year", "year", "yr"] },
   // Before the two about this year, whose patterns would take these names too.
   { key: "lastAttendance", label: "Attendance last year", names: ["attendance last year", "last year attendance", "last year s attendance", "prior year attendance", "previous year attendance", "days absent last year", "absences last year", "last year absences", "prior year absences"], like: /\b(last|prior|previous|prev) (school )?(year|yr)\b.*\b(attendance|attended|present|ada|abs(ent|ences?)?)\b|\b(attendance|attended|present|ada|abs(ent|ences?)?)\b.*\b(last|prior|previous|prev) (school )?(year|yr)\b/ },
   { key: "daysAbsent", label: "Days absent", names: ["days absent", "absent days", "absence days", "total days absent", "total absences", "absences", "absent", "days abs", "abs"], like: /\b(days?|total|ytd|full|number|sum|count)\b.*\babs(ent|ences?)?\b|\babs(ent|ences?)?\b.*\b(days?|total|ytd|count)\b/ },
@@ -52,7 +53,13 @@ function fieldFor(header, values) {
   // A percent of days missed is the opposite of attendance, and a teacher's name is not a student's.
   if (/\babs/.test(h) && /\b(percent|percentage|pct|rate)\b/.test(h)) return undefined;
   if (/\b(teachers?|staff|counselors?|parents?|guardians?|contacts?|school name|state)\b/.test(h)) return undefined;
+  // What one class adds to a GPA, or whether it counts.
+  if (/\bgpa\b/.test(h) && /\b(points?|exclude[ds]?|include[ds]?|weight|type|rank|credits?|hours?|hrs)\b/.test(h)) return undefined;
   const field = FIELDS.find((f) => rankOf(f, h) >= 0) ?? FIELDS.find((f) => f.like?.test(h));
+  if (field?.key === "schoolYear") {
+    const filled = values.filter((v) => v.trim());
+    return filled.filter((v) => schoolYearIn(v, header)).length >= 0.9 * filled.length ? "schoolYear" : undefined;
+  }
   // A guess from part of a name also has to look right.
   if (field?.key === "grade" && rankOf(field, h) < 0 && values.some((v) => v && !isGrade(v.trim()) && !NOT_GRADED.has(v.trim().toUpperCase()) && !NO_GRADE.has(v.trim().toUpperCase()))) return undefined;
   return field?.key;
@@ -107,7 +114,8 @@ function fillFromLetters({ headers, rows }) {
     if (letter === percent || !letters) continue;
     for (const { cells } of rows) {
       const [number, text] = [(cells[percent] ?? "").trim(), (cells[letter] ?? "").trim()];
-      if ((number === "" || parseFloat(number) === 0) && (/^[A-D][+-]?$/i.test(text) || NOT_GRADED.has(text.toUpperCase()) || (number === "" && isLetter(text)))) cells[percent] = text;
+      const says = /^[A-D][+-]?$/i.test(text) || NOT_GRADED.has(text.toUpperCase()) || (text && NO_GRADE.has(text.toUpperCase()));
+      if ((number === "" || parseFloat(number) === 0) && (says || (number === "" && isLetter(text)))) cells[percent] = text;
     }
   }
 }
@@ -131,18 +139,29 @@ function periodColumns({ headers, rows, mapping, wide }) {
   return [...found.values()];
 }
 
-// The period a row is about. A bare 2 under "Quarter" is quarter 2.
-function periodIn({ headers, mapping }, row) {
-  const text = cell(row, mapping.period);
-  return periodOf(/^\d$/.test(text) ? `${headers[mapping.period]} ${text}` : text);
+// Files repeat the same few texts in row after row, so each one is only worked out once.
+function once(read) {
+  const known = new Map();
+  return (text) => {
+    if (!known.has(text)) known.set(text, read(text));
+    return known.get(text);
+  };
+}
+
+// Tells the period a row is about. A bare 2 under "Quarter" or "Actual Term" is quarter 2 or term 2.
+function periodReader({ headers, mapping }) {
+  const unit = plain(headers[mapping.period] ?? "").replace(/^(actual|end|ending) /, "");
+  const read = once((text) => periodOf(/^\d$/.test(text) ? `${unit} ${text}` : text));
+  return (row) => read(cell(row, mapping.period));
 }
 
 function periodRows(table) {
   const { rows, mapping } = table;
   const found = new Map();
+  const periodIn = periodReader(table);
   let other = 0;
   for (const row of rows) {
-    const period = periodIn(table, row);
+    const period = periodIn(row);
     if (!period) {
       if (cell(row, mapping.period)) other++;
       continue;
@@ -158,8 +177,85 @@ function periodRows(table) {
 
 const periodsIn = (table) => (table.mapping.period >= 0 ? periodRows(table) : periodColumns(table));
 
+// ---- School years. Transcripts and stored grades go back further than this one.
+
+// Sorts the rows of a file that says which school year each is from. null when all are from this one,
+// or else `rows` has those from earlier years, each with the year it began in, `later` any from after the
+// date of the records, `now` the year this one began in, and `from` and `to` name the first and the last
+// earlier year. usePeriods() adds `ended`, for a file whose grades from this year don't count either.
+function otherYears(table, { date = "", over = false, final = false }) {
+  const { headers, rows, mapping: m } = table;
+  const said = new Map();
+  const reader = (i) => {
+    const read = once((text) => ({ text, ...schoolYearIn(text, headers[i]) }));
+    return (row) => (i >= 0 ? read(cell(row, i)) : {});
+  };
+  const [yearIn, yearOfPeriod] = [m.schoolYear, m.period].map(reader);
+  for (const row of rows) {
+    const [year, period] = [yearIn(row), yearOfPeriod(row)];
+    // In "S1 2026" the year can be the one the semester is in, or the one the school year begins or ends in.
+    const known = year.begins ? year : period.begins ? period : year.year ? year : null;
+    if (known) said.set(row, known);
+  }
+  const day = date.slice(5);
+  const begun = date ? Number(date.slice(0, 4)) - (day < "07-01" ? 1 : 0) : null;
+  // A year alone is the one a school year begins or ends in, depending on the system. When the newest
+  // is the one this school year began in, it is either this one or the last. The last has grades of its
+  // second semester. Without grading periods, a file that goes back further is a transcript, which has
+  // no grades yet for classes still going on. One with final grades for a single year is from last year
+  // until the fall is well under way.
+  const alone = [...said.values()].flatMap((y) => y.year ?? []);
+  const newest = largest(alone);
+  const finished = () => {
+    if (over || final || (day > "03-31" && day < "07-01")) return false;
+    const last = rows.filter((r) => said.get(r)?.year === newest);
+    const { placed, totals } = placesOf(periodsIn({ ...table, rows: last }));
+    const graded = placed.filter((p) => p.filled);
+    if (graded.length) return graded.some((p) => p.term > 1);
+    if (new Set(alone).size > 1) return last.filter((r) => isGrade(cell(r, m.grade))).length >= last.length / 2;
+    return totals.length > 0 && day >= "07-01" && day < "10-01";
+  };
+  const byEnd = begun !== null && (newest > begun || (newest === begun && finished()));
+  const beginsOf = (y) => y.begins ?? y.year - (byEnd ? 1 : 0);
+  const now = begun ?? largest([...said.values()].map(beginsOf));
+  const past = [...said].filter(([, y]) => beginsOf(y) < now);
+  const later = new Set([...said].filter(([, y]) => beginsOf(y) > now).map(([row]) => row));
+  if (!past.length && !later.size) return null;
+  const inOrder = past.map(([, y]) => y).sort((a, b) => beginsOf(a) - beginsOf(b));
+  // A term ID means nothing to a reader.
+  const nameIt = (y) => y && (/20\d\d/.test(y.text) ? y.text : `${y.begins}-${String(y.begins + 1).slice(2)}`);
+  return { rows: new Map(past.map(([row, y]) => [row, beginsOf(y)])), later, now, from: nameIt(inOrder[0]), to: nameIt(inOrder.at(-1)) };
+}
+
+// For final grades, which are about this year alone.
+export const onlyThisYear = (past) => past && { ...past, rows: new Map(), later: new Set([...past.later, ...past.rows.keys()]) };
+
+const thisYear = (table) => (table.past ? { ...table, rows: table.rows.filter((r) => !table.past.rows.has(r) && !table.past.later.has(r)) } : table);
+
+// Where a row from an earlier year has its grades, as a list of { column, kind, term, part }. A grade is
+// for the whole "year", for a semester or trimester ("term"), for a "part" of one, or from something
+// "other", such as summer school.
+export function gradesInPast(table) {
+  const m = table.mapping;
+  const found = periodsIn({ ...table, rows: [...table.past.rows.keys()] });
+  const { placed } = placesOf(found);
+  const whole = { kind: "year", term: Math.max(1, ...placed.filter((p) => p.filled).map((p) => p.term)), part: 0 };
+  const places = new Map(found.map(({ key }) => [key, whole]));
+  for (const { key, term, part } of placed) places.set(key, { kind: part ? "part" : "term", term, part });
+  if (m.period >= 0) {
+    const periodIn = periodReader(table);
+    return (row) => {
+      const period = periodIn(row);
+      const other = !period && places.size && cell(row, m.period) ? { kind: "other", term: 0, part: 0 } : whole;
+      return period?.kind === "exam" ? [] : [{ column: m.grade, ...((period && places.get(nameOf(period))) ?? other) }];
+    };
+  }
+  const columns = found.filter((p) => p.kind !== "exam").map(({ key }) => ({ column: key, ...places.get(key) }));
+  return () => (columns.length ? columns : [{ column: m.grade, ...whole }]);
+}
+
 // Whether a file has the grades of more than one semester, so that more than one can be tested.
-export const hasSemesters = (table) => planPeriods(periodsIn(table)).terms > 1;
+export const hasSemesters = (table) => table.past?.rows.size > 0 || planPeriods(periodsIn(thisYear(table))).terms > 1;
 
 // Whether a final grade covers the whole year, going by the files. null when they leave that open.
 export function gradesWholeYear(tables) {
@@ -174,19 +270,29 @@ export function gradesWholeYear(tables) {
 export function usePeriods(table, when = {}) {
   const m = table.mapping;
   table.periods = null;
-  const found = periodsIn(table);
+  table.past = otherYears(table, when);
+  const { rows } = thisYear(table);
+  const found = periodsIn(thisYear(table));
+  const stored = table.past !== null;
+  // For a semester that is over, a GPA beside grades that go back years is from after it, and so are
+  // this year's grades when nothing says which grading period they are from.
+  const ended = stored && when.over === true && !when.final;
+  if (ended) m.gpa = -1;
+  if (stored) table.past.ended = ended && !found.length;
+  // With nothing from this year, the newest grades are the last ones from before.
+  if (stored && !rows.length && m.period < 0) m.grade = gradesInPast(table)().reduce((a, b) => (b.term >= a.term ? b : a)).column;
   if (m.period >= 0) {
-    if (found.length) table.periods = { ...planPeriods(found, when), found, over: when.over === true && !when.final };
+    if (found.length) table.periods = { ...planPeriods(found, { ...when, stored }), found, over: when.over === true && !when.final };
     return;
   }
   if (!found.some((p) => p.filled)) return;
-  const plan = planPeriods(found, when);
+  const plan = planPeriods(found, { ...when, stored });
   const kindOf = (key) => found.find((p) => p.key === key)?.kind;
   const isTotal = (key) => ["year", "final"].includes(kindOf(key));
-  const filled = (key) => table.rows.filter((r) => isGrade(cell(r, key))).length;
+  const filled = (key) => rows.filter((r) => isGrade(cell(r, key))).length;
   // A column with a name such as "Current grade" or "Midterm grade".
   const headers = table.headers.map((h, i) => (isTotal(i) ? "" : h));
-  const byName = guessMapping(headers, table.rows);
+  const byName = guessMapping(headers, rows);
   const named = when.now ?? byName.grade;
   const useEarlier = (keys) => EARLIER.forEach((key, i) => (m[key] = keys[i] ?? -1));
   if (when.final) {
@@ -196,7 +302,7 @@ export function usePeriods(table, when = {}) {
   }
   // It is taken at its word, unless it is mostly empty or the file has every period of a semester that ended.
   const useNamed = named >= 0 && [undefined, "exam", "year", "final"].includes(kindOf(named)) && (when.now !== undefined || isTotal(plan.now) || (!when.over && filled(named) >= 0.8 * filled(plan.now)));
-  m.grade = useNamed ? named : plan.now;
+  m.grade = useNamed ? named : (plan.now ?? -1);
   // Where the whole year counts, it can be about the newest grading period only. If it was about all of
   // the year, adding those before it changes little.
   const newest = useNamed && when.wholeYear && plan.part > 0 && kindOf(named) === undefined;
@@ -207,16 +313,32 @@ export function usePeriods(table, when = {}) {
 }
 
 // What a row's grade is, in a file with a row for each period: "now", "last", "year" for a total that
-// is only used when the class has nothing else, a list with its places among the earlier ones, or null
-// when it is not used. The totals of a semester that has ended are how it ended, not how it stood.
+// is only used when the class has nothing else, a list with its places among the earlier ones, "listed"
+// when it only says that there was such a class, or null when it is not used. The totals of a semester
+// that has ended are how it ended, not how it stood.
 export function useOfRow(table) {
-  const { now, earlier, last, found, over } = table.periods;
+  const { now, earlier, last, listed, found, over } = table.periods;
   const places = (key) => earlier.flatMap((k, i) => (k === key ? [i] : []));
-  const uses = new Map(found.map(({ key, kind }) => [key, key === now ? "now" : key === last ? "last" : earlier.includes(key) ? places(key) : ["year", "final"].includes(kind) && !over ? "year" : null]));
+  const other = (key, kind) => (listed.includes(key) ? "listed" : ["year", "final"].includes(kind) && !over ? "year" : null);
+  const uses = new Map(found.map(({ key, kind }) => [key, key === now ? "now" : key === last ? "last" : earlier.includes(key) ? places(key) : other(key, kind)]));
+  const periodIn = periodReader(table);
   return (row) => {
-    const period = periodIn(table, row);
+    const period = periodIn(row);
     // A class with no period named is graded like any other.
     return period ? uses.get(nameOf(period)) : "now";
+  };
+}
+
+// In a schedule, whether the class in a row meets in the semester of the date. It does when nothing says
+// which part of the year it is for.
+export function meetsIn(table, { recordsDate, wholeYear }) {
+  const { placed, trimesters } = placesOf(table.mapping.period >= 0 ? periodRows(table) : []);
+  const now = recordsDate.slice(5) > "01-25" && recordsDate.slice(5) < "07-01" ? 2 : 1;
+  const terms = new Map(wholeYear || trimesters ? [] : placed.map((p) => [p.key, p.term]));
+  const periodIn = terms.size ? periodReader(table) : () => null;
+  return (row) => {
+    const period = periodIn(row);
+    return !period || (terms.get(nameOf(period)) ?? now) === now;
   };
 }
 
@@ -259,17 +381,22 @@ export function readTables({ name, text, sheets }) {
   return listed.length ? listed : tables.slice(0, 1);
 }
 
-// Returns a sentence for each thing that stops the file being read.
-export function mappingProblems(tables, settings) {
+const has = (table, key) => table.mapping[key] >= 0;
+
+// Whether a file has any grades or attendance. Beside one that does, a class schedule or a list of
+// students is of use too.
+export const hasData = (table) => ["grade", "earlierGrade", "daysAbsent", "attendanceRate", "absenceDate", "gpa", "lastGrade", "failedClasses", "lastAttendance"].some((key) => has(table, key));
+
+// Returns a sentence for each thing that stops the files being read. `all` has every file that is open.
+export function mappingProblems(tables, settings, all = tables) {
   const problems = [];
-  const has = (t, key) => t.mapping[key] >= 0;
   for (const t of tables) {
     if (!has(t, "studentId")) {
       problems.push(`${t.name}: choose the student ID column. Names alone can mix up two students.`);
     }
     if (t.wide && !t.wide.columns.length) {
       problems.push(`${t.name}: tick the columns that have the grades of a class.`);
-    } else if (!["grade", "earlierGrade", "daysAbsent", "attendanceRate", "absenceDate", "gpa", "lastGrade", "failedClasses", "lastAttendance"].some((key) => has(t, key))) {
+    } else if (!hasData(t) && !(["course", "gradeLevel"].some((key) => has(t, key)) && all.some(hasData))) {
       problems.push(`${t.name}: choose a class grade or an attendance column.`);
     }
     if (needsSchoolDays([t]) && t.mapping.attendanceRate < 0 && !(settings.schoolDays > 0)) {

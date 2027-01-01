@@ -141,7 +141,7 @@ export function forThisTerm(roster, records) {
     const before = failedEarlier(studentId);
     return {
       ...prior,
-      ...(before !== null && { failedEarlier: before }),
+      ...(before !== null && { failedEarlier: prior.failedEarlier ?? before }),
       attendanceRate: prior.attendanceRate ?? (missed === null ? null : Number((1 - missed).toFixed(4))),
       failedClasses: prior.failedClasses ?? outcome?.coursesFailed ?? null,
       courses: prior.courses?.length ? prior.courses : (outcome?.courses ?? marksIn(last.inputs).filter((c) => c.mark !== null)),
