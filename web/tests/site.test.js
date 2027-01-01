@@ -350,7 +350,7 @@ test("checks: right counts in full, a mistake is left out until the grade change
 });
 
 test("week: missing school is its own list", () => {
-  const roster = read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,40,0,60\n2,Art,90,12,60\n3,Art,90,6,60");
+  const roster = read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,55,0,60\n2,Art,90,12,60\n3,Art,90,6,60");
   const { results } = score(roster);
   const all = roster.students.map((student, i) => ({ student, result: results[i] }));
   const ids = (rank) => weeklyPlan(all, [], { recordsDate: "2026-12-01", term: "Fall", perWeek: 5, today: "2026-12-02", rank }).chosen.map((e) => e.student.studentId);
@@ -662,9 +662,10 @@ test("week: keeps the scoring order, the size asked for, and gives others a turn
   assert.deepEqual(ids([]), ["a", "b"]);
   assert.equal(plan([]).waiting, 2);
   assert.equal(plan([]).tied, 2);
-  // Those who need more than a check-in have a list of their own, so they are not waiting for a turn.
-  const far = all.map((e) => ({ ...e, result: { ...e.result, beyond: e.student.studentId === "d" } }));
-  assert.equal(weeklyPlan(far, [], { recordsDate: "2026-12-07", term: "Fall", perWeek: 2, today: "2026-12-17" }).waiting, 1);
+  // Those who need more than a check-in have a list of their own, so they take no place here and wait for none.
+  const far = all.map((e) => ({ ...e, result: { ...e.result, beyond: e.student.studentId === "a" } }));
+  const others = weeklyPlan(far, [], { recordsDate: "2026-12-07", term: "Fall", perWeek: 2, today: "2026-12-17" });
+  assert.deepEqual([others.chosen.map((e) => e.student.studentId), others.waiting], [["b", "c"], 1]);
   // Planned help and "no help given" are not a check-in, and neither is one from last term.
   assert.deepEqual(ids([help("a", "2026-12-08", { status: "planned" }), help("b", "2026-12-08", { kind: "none" })]), ["a", "b"]);
   assert.deepEqual(ids([help("a", "2026-12-08", { term: "Spring" })]), ["a", "b"]);

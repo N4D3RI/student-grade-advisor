@@ -13,12 +13,13 @@ export function weekStart(date) {
   return d.toISOString().slice(0, 10);
 }
 
-// Scoring ranks two lists: signs in grades, and days missed.
-export const byGrades = (result) => result.order;
+// Scoring ranks two lists: signs in grades, and days missed. Those who need more than a check-in
+// are left out of the first here, because the page has a list of their own for them.
+export const byGrades = (result) => (result.beyond ? null : result.order);
 export const byAttendance = (result) => result.attendance.order;
 const compareBy = (rank) => (a, b) => (rank(a.result) ?? Infinity) - (rank(b.result) ?? Infinity);
 
-export const inOrder = (a, b) => compareBy(byGrades)(a, b) || compareBy(byAttendance)(a, b) || a.student.name.localeCompare(b.student.name);
+export const inOrder = (a, b) => compareBy((r) => r.order)(a, b) || compareBy(byAttendance)(a, b) || a.student.name.localeCompare(b.student.name);
 
 // How long a student steps aside after a check-in. A guess, picked with made-up schools: when students
 // came back with every new file, ten check-ins a week went to the same few names all semester.
@@ -69,8 +70,7 @@ export function weeklyPlan(entries, records, { recordsDate, term, perWeek, today
   const last = waiting.length ? rank(chosen.at(-1).result) : null;
   return {
     chosen,
-    // Those who need more than a check-in have their own place on the page, whatever the week.
-    waiting: waiting.filter((e) => !e.result.beyond).length,
+    waiting: waiting.length,
     // The cut between equal students is only alphabetical, so the page says so.
     tied: waiting.filter((e) => rank(e.result) === last).length,
     aside: ranked.length - due.length - early.length,
