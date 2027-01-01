@@ -439,7 +439,7 @@ function blankNoGpa(students, issues) {
 }
 
 // Classes that nobody can fail, when they are in a file with grades at all.
-const NEVER_GRADED = /\b(home ?room|advisory|advisement|lunch|study hall|(early|late) (release|arrival|dismissal)|release (time|period)|(free|open) period|off campus|unscheduled|no class|aide)\b/i;
+const NEVER_GRADED = /\b(home ?room|advisory|advisement|lunch|study hall|(early|late) (release|arrival|dismissal)|release (time|period)|(free|open|activity) period|off[- ]campus(?! sports)|mod(ified)? sched(ule)?|in[- ]school suspension|unscheduled|no class|aide)\b/i;
 const SETTLED = 15; // school days. By then somebody in every class has a grade.
 
 // Leaves out homeroom and lunch, and classes that ended in the fall, when nobody in them has a grade now.

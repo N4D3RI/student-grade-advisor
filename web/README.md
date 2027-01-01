@@ -2,7 +2,7 @@
 
 Open a grades file and an attendance file, and see which high school students to see this week, why, what changed since last time, and what to try next. At the end of the semester, see F grades and absences before and after the help you gave.
 
-**First version, not ready for real students.** The scoring rules are on trial and the next steps are placeholders.
+**First version, not ready for real students.** The scoring rules are on trial, and the next steps come from studies of other programs.
 
 ## Run it
 
@@ -65,6 +65,7 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 | `js/ended.js` | Record final grades at the end of a semester, and look back at how things stood halfway |
 | `js/learning.js` | Learn from semesters that are over how many students to expect to fail |
 | `js/advice.js` | Put reasons into words and suggest a next step |
+| `js/family.js` | Write a message for the family, in English or Spanish |
 | `js/records.js` | Keep predictions, feedback, help and results |
 | `js/app.js` | The pages |
 
@@ -77,6 +78,21 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 * **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
 * **Grades that start over.** From the 28th school day on, two files in a row are compared. When a tenth of the earlier grades are blank, or the middle grade moved by more points than added work explains, the site takes the day halfway between the files as a restart and tells the counselor. In 100 made-up schools it missed 2% of restarts when files were at most two weeks apart, and saw one that was not there in 0.2% of comparisons. The last grades before the restart then stand for how that period ended. Changes and results compare the grade for the semester so far.
 * **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
+
+## What to do next
+
+A check-in by itself has not been shown to help high school students. In [a trial of Check & Connect](https://nij.ojp.gov/library/publications/efficacy-check-connect-mentoring-program-risk-general-education-high-school) 553 students at risk had a mentor for three years, without a clear effect on their progress or on graduation. So every suggested step leads to something that has helped in other trials, and the student's page names the trial:
+
+| What was done | What changed |
+|---|---|
+| [Families got a text every week about missing work and missed classes](https://www.povertyactionlab.org/evaluation/sending-text-messages-parents-improve-student-achievement-middle-and-high-schools-united), 22 schools | 27% fewer failed classes, more so in high school |
+| [Families were told how many days had been missed](https://www.hks.harvard.edu/publications/reducing-student-absences-scale-targeting-parents-misbeliefs), 28,080 students | At least 10% fewer students chronically absent |
+| [Teachers met about each ninth grader and kept in touch with families](https://air.org/news/press-release/american-institutes-research-evaluation-finds-barr-model-effective-intervention), 11 high schools | 29% instead of 41% failed a class |
+| [Schools worked from a list like this one](https://ies.ed.gov/use-work/resource-library/report/impact-study/getting-students-track-graduation-impacts-early-warning-intervention-and-monitoring-system-after-one), 73 high schools | 21% instead of 26% failed a class |
+
+None of these tested this tool.
+
+**A message for the family** on a student's page has the days missed and the classes below or close to passing, in English or Spanish, for the counselor to change, copy and send. It is only there when something from this semester gives a reason to write, and it leaves out a grade that may be a mistake. The page sends nothing itself and keeps no copy.
 
 ## Testing it on a past semester
 
