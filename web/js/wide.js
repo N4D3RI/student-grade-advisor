@@ -128,5 +128,6 @@ export function useClassColumns(table, columns) {
   });
   table.wide = { headers, rows, columns };
   Object.assign(table, { headers: [...headers, "Class", "Class grade", "Grading period"], rows: long });
-  Object.assign(mapping, { course: headers.length, grade: headers.length + 1, earlierGrade: -1, earlierGrade2: -1 }, byPeriod && { period: headers.length + 2 });
+  for (const key of Object.keys(mapping)) if (key.startsWith("earlierGrade")) mapping[key] = -1;
+  Object.assign(mapping, { course: headers.length, grade: headers.length + 1 }, byPeriod && { period: headers.length + 2 });
 }

@@ -99,14 +99,14 @@ test("daily attendance: absences are counted, by code and by the share of the da
 test("daily attendance: absences from before the semester are left out, and school days are estimated", () => {
   const dates = ["2026-04-02", "2026-08-24", "2026-08-25", "2026-08-26", "2026-08-27"];
   const t = readTable("a.csv", ["ID,Date", ...dates.flatMap((d) => [1, 2, 3, 4, 5, 6].map((i) => `${i},${d}`))].join("\n"));
-  const settings = { ...SETTINGS, recordsDate: "2026-08-28", termStarts: guessStart([t], "2026-08-28") };
+  const settings = { ...SETTINGS, recordsDate: "2026-08-28", termStarts: guessStart([t], { recordsDate: "2026-08-28" }) };
   assert.deepEqual([settings.termStarts, newestDate([t], "2026-12-31"), newestDate([t], "2026-08-25")], ["2026-08-24", "2026-08-27", "2026-08-25"]);
   assert.equal(countDays(t, settings, (row) => row.cells[0]).days.get("1").missed, 4);
   assert.deepEqual([schoolDaysIn([t], settings), schoolDaysIn([t], { ...settings, recordsDate: "2026-08-25" })], [4, 2]);
   const few = readTable("a.csv", "ID,Date\n1,2026-08-24\n2,2026-08-26\n1,2026-08-28");
   assert.equal(schoolDaysIn([few], settings), 5, "with a few students, some days have no absences");
   const spring = readTable("a.csv", "ID,Date\n1,2026-10-05\n1,2027-02-02");
-  assert.equal(guessStart([spring], "2027-03-01"), "2027-01-20");
+  assert.equal(guessStart([spring], { recordsDate: "2027-03-01" }), "2027-01-20");
 });
 
 // ---- Made-up schools in random layouts. Whatever the layout, every student has to come out right.

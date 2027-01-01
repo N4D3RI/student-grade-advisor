@@ -37,7 +37,9 @@ count too.
 periodOver, passingPercent, listLength }`. `schoolDaysElapsed` counts school days since the
 semester began. A guess is much better than `null`, which means half way: wrong
 by a few days costs next to nothing, and assuming half costs 2 to 4 points in
-the first weeks. `termDays` is the length of the semester, 90 if `null`.
+the first weeks. `termDays` is the length of the semester, 90 if `null`. Where a
+final grade covers the whole year, everything here about a semester goes for the
+year: `termDays` is about 180, and `earlier` has every quarter that is over.
 `periodDays` counts school days since marks last started over, `null` if they
 cover the whole semester. `periodOver: true` says the marks are the final ones of
 a grading period that is over, and no longer work in progress. `listLength` is how
@@ -198,6 +200,28 @@ tested on 120 made-up schools, which were not used to set anything:
 The earlier marks came from a file opened up to a week before the restart, so they
 do not have to be the final ones. A school's own semester column works as well,
 passed as an ordinary `mark`.
+
+## Schools that grade for the whole year
+
+At some US high schools a class gets one final grade in June. [Niskayuna, New
+York](https://www.niskayunaschools.org/?p=3932), counts each quarter for 22.5% and
+an exam for 10%. There a class failed in the fall can still be failed in June, so
+the fall quarters are passed as `earlier` marks. This was tested on about 42,000
+students at Rio de Janeiro's city schools, where the question is now who averages
+a failing mark over all four quarters:
+
+| | After quarter 1 | 2 | 3 |
+| --- | --- | --- | --- |
+| Ranked above, each semester by itself | 90.5% | 95.0% | 93.3% |
+| Ranked above, as one year | 90.5% | 95.2% | 98.1% |
+| Ranked above, simple list of the average so far | 90.3% | 95.5% | 98.4% |
+| List of 20%, each semester by itself | 87.7% | 94.1% | 91.2% |
+| List of 20%, as one year | 87.8% | 95.1% | 98.8% |
+| List of 20%, simple list of the average so far | 86.3% | 93.6% | 97.7% |
+
+The mistake costs as much the other way round: where a final grade covers a
+semester, taking it for a year loses 10 of every 100 places after the third
+quarter. So the website asks when the files do not say.
 
 ## Who comes first
 

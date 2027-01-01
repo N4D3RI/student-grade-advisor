@@ -15,7 +15,7 @@ import { semesterOf } from "./schoolyear.js";
 const FEWEST = 10; // students who failed, and who did not, before a semester can teach anything
 
 // Students as scoring sees them, with what it has to know about the records they are from.
-export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings) });
+export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings), wholeYear: settings.wholeYear === true });
 
 // A semester that is over, from records partway through it (one or more sets) and the final grades. It
 // keeps no names, IDs or grades, only where each class seemed to be heading and whether the student
@@ -26,8 +26,8 @@ export function pastSemester(sets, finals) {
     const [classes, marks] = [outlookOf(s, context, RULESET), ended.get(s.studentId)];
     return classes && marks ? [{ classes, failed: marks.some((mark) => isFailing(mark, context.passingPercent)) }] : [];
   }));
-  const { recordsDate } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a)).context;
-  return { name: semesterOf(recordsDate), recordsDate, cases };
+  const { context: { recordsDate }, wholeYear } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a));
+  return { name: semesterOf(recordsDate, wholeYear), recordsDate, wholeYear, cases };
 }
 
 // The semesters in the work file with final grades. Students who were helped count like the others, so
@@ -49,18 +49,22 @@ export const withSemester = (semesters, semester) => [...semesters.filter((s) =>
 
 // Learns from all semesters but the newest and tries that out on the newest. With only one, it tries
 // out what was learned before, unless that came from the same semester. It is used only when it did
-// better. Returns null when there is nothing to try out.
+// better. What holds for semesters need not hold for school years, so the two never mix. Returns null
+// when there is nothing to try out.
 export function learnFrom(semesters, before = null) {
-  const usable = semesters.filter(canTeach);
-  const [newest, older] = [usable.at(-1), usable.slice(0, -1)];
-  const known = before?.version === RULESET.version && newest && ![...before.from, before.tested.name].includes(newest.name) ? before : null;
+  const newest = semesters.findLast(canTeach);
+  const older = semesters.filter((s) => s !== newest && canTeach(s) && s.wholeYear === newest.wholeYear);
+  const known = newest && suits(before, newest) && ![...before.from, before.tested.name].includes(newest.name) ? before : null;
   if (!older.length && !known) return null;
   const { higher, sharper, together } = older.length ? learn(older.flatMap((s) => s.cases)) : known;
   const tested = tryOut(newest.cases, { higher, sharper, together });
-  return { version: RULESET.version, from: older.length ? older.map((s) => s.name) : known.from, higher, sharper, together, tested: { name: newest.name, ...tested }, used: tested.better };
+  return { version: RULESET.version, wholeYear: newest.wholeYear, from: older.length ? older.map((s) => s.name) : known.from, higher, sharper, together, tested: { name: newest.name, ...tested }, used: tested.better };
 }
 
-export const isUsed = (learned) => learned?.used === true && learned.version === RULESET.version;
+// Whether something learned is about these scoring rules, and about grades that cover as much time.
+export const suits = (learned, { wholeYear = false }) => learned?.version === RULESET.version && (learned.wholeYear ?? false) === wholeYear;
+
+export const isUsed = (learned, settings) => learned?.used === true && suits(learned, settings);
 
 // How many of these students to expect to fail a class.
 export function expectedToFail(roster, learned) {

@@ -4,7 +4,7 @@
 
 import { markMargin, semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { guessSchoolDays, weekdaysAfter } from "./schoolyear.js";
+import { guessSchoolDays, termLength, weekdaysAfter } from "./schoolyear.js";
 
 // When newer grades cannot be the earlier ones with more work added. From made-up schools: grades for
 // the whole semester move by a median of 0 to 4 points between two files. After starting over they
@@ -15,7 +15,6 @@ const BLANK = 0.1; // share of the earlier grades that are blank now
 const MOVED = 4; // points, for the grade in the middle
 const MOVED_PER_SHARE = 12; // the same, for each share of the time that is new
 const SAME_RESTART = 20; // school days. A date closer than this to another one corrects it.
-const SEMESTER = 88; // school days, as in roster.js
 const LEAST = 10; // school days, see guessRestart
 
 const day = 864e5;
@@ -37,7 +36,8 @@ export const withRestart = (dates, date) => (date ? [...dates.filter((d) => d < 
 export function guessRestart({ part, parts }, settings) {
   const passed = settings.recordsDate && (settings.schoolDays || guessSchoolDays(settings));
   if (!(part > 1) || !passed) return null;
-  const days = Math.round(Math.max(LEAST, Math.min(SEMESTER / parts, passed - (SEMESTER / parts) * (part - 1))));
+  const each = termLength(settings.wholeYear) / parts;
+  const days = Math.round(Math.max(LEAST, Math.min(each, passed - each * (part - 1))));
   let time = noon(settings.recordsDate);
   while (weekdaysAfter(isoDay(time - day), settings.recordsDate) < days) time -= day;
   return isoDay(time);
@@ -47,14 +47,17 @@ export function guessRestart({ part, parts }, settings) {
 // one is not work that still has to be entered. By date, when the file does not show it.
 export function periodOver({ part, parts, ended }, settings) {
   const passed = settings.recordsDate && (settings.schoolDays || guessSchoolDays(settings));
-  return part > 0 && (ended || passed >= (SEMESTER / parts) * part);
+  return part > 0 && (ended || passed >= (termLength(settings.wholeYear) / parts) * part);
 }
+
+// How long the term is when nobody said when it ends. null leaves it to scoring, which takes a semester.
+export const usualTermDays = (wholeYear) => (wholeYear ? 2 * RULESET.settings.termDays : null);
 
 // What scoring has to know about the records as a whole.
 export const contextOf = (settings) => ({
   recordsDate: settings.recordsDate,
   schoolDaysElapsed: settings.schoolDays,
-  termDays: settings.termDays ?? null,
+  termDays: settings.termDays ?? usualTermDays(settings.wholeYear),
   periodDays: periodDays(settings),
   periodOver: settings.periodOver === true,
   passingPercent: settings.passingMark,

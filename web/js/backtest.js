@@ -4,8 +4,10 @@
 // What is tested is the prediction, so students are sorted by how likely scoring took them to
 // fail. A week's list uses the same estimates, but also looks at who a check-in can still help.
 
-import { markMargin } from "../scoring/facts.js";
+import { markMargin, semesterMark } from "../scoring/facts.js";
+import { RULESET } from "../scoring/rules.js";
 import { isFailing } from "./changes.js";
+import { contextOf, marksIn, usualTermDays } from "./periods.js";
 
 const LISTS = [0.1, 0.2]; // list lengths to look at, as shares of all students
 const SMALLEST_GROUP = 10; // smaller groups are left out, because totals about a few can point to one
@@ -59,6 +61,13 @@ function compareOrder(rows) {
   return { list: mean(ours.failed), simple: mean(simple.failed), margin: 2 * Math.sqrt(spread("failed") + spread("passed")) };
 }
 
+// A roster of final grades with one for each class. Where a file only has the grades of the grading
+// periods, that is their average.
+export function settled(finals) {
+  const oneMark = ({ name, mark, earlier }) => ({ name, mark: earlier ? semesterMark({ mark, earlier }, { periodOver: true, passingPercent: finals.settings.passingMark }, RULESET.settings) : mark });
+  return { ...finals, students: finals.students.map((s) => ({ ...s, courses: s.courses.map(oneMark) })) };
+}
+
 // The final grades of each student who has any.
 export const finalMarks = (finals) => new Map(finals.students.map((s) => [s.studentId, s.courses.map((c) => c.mark).filter((mark) => mark !== null)]).filter(([, marks]) => marks.length));
 
@@ -66,7 +75,9 @@ export const finalMarks = (finals) => new Map(finals.students.map((s) => [s.stud
 export function backtest({ students, settings }, scored, finals) {
   const { passingMark } = settings;
   const ended = finalMarks(finals);
-  const rows = students.flatMap(({ studentId, gradeLevel, courses }, i) => {
+  const context = contextOf(settings);
+  const rows = students.flatMap((student, i) => {
+    const { studentId, gradeLevel } = student;
     const final = ended.get(studentId);
     if (!final) return [];
     const { score, reach, beyond, order, reasons } = scored.results[i];
@@ -79,7 +90,7 @@ export function backtest({ students, settings }, scored, finals) {
       beyond,
       listed: order !== null,
       sign: reasons.length > 0,
-      simple: mostFailing(courses, passingMark),
+      simple: mostFailing(marksIn({ ...context, ...student }), passingMark),
     }];
   });
 
@@ -134,13 +145,14 @@ const whole = (share) => `${Math.round(share * 100)}%`;
 
 // `learned` is what came of learning from an earlier semester, and `helped` how many students the
 // counselor helped, if either is known.
-export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark }, has, { learned = null, helped = 0 } = {}) {
+export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark, wholeYear }, has, { learned = null, helped = 0 } = {}) {
   const r = result;
+  const span = wholeYear ? "school year" : "semester";
   const points = (x) => Math.round(x * 1000) / 10;
   const lines = [
-    "Check-in scoring on a past semester",
-    `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school days into a term of ${termDays ?? 90}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
-    `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.${helped ? ` Got help during the semester: ${helped}.` : ""}`,
+    `Check-in scoring on a past ${span}`,
+    `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school days into a term of ${termDays ?? usualTermDays(wholeYear) ?? RULESET.settings.termDays}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
+    `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.${helped ? ` Got help during the ${span}: ${helped}.` : ""}`,
     ...r.lists.map((l) => `First ${l.length} students by chance of failing: ${Math.round(l.list)} failed a class. With the most Fs first: ${Math.round(l.simple)}.`),
   ];
   if (r.order) lines.push(`A student who failed ranked above one who did not: ${points(r.order.list)}%. With the most Fs first: ${points(r.order.simple)}%. Margin of error on the difference: ${points(r.order.margin)}.`);
@@ -153,7 +165,7 @@ export function backtestText(result, { recordsDate, schoolDays, termDays, passin
   if (r.chances.length) lines.push(`Failed, by the scoring's own estimate: ${r.chances.map((c) => `${whole(c.from)} to ${whole(c.to)}: ${c.failed} of ${c.students}`).join(", ")}.`);
   if (learned) {
     const { from, higher, sharper, together, tested: t } = learned;
-    lines.push(`Learned from ${from.length} earlier semester${from.length === 1 ? "" : "s"}: higher ${higher}, sharper ${sharper}, together ${together}. Tried out on ${t.students} students of a later one, of whom ${t.failed} failed a class: expected ${t.before.named} to fail without it and ${t.after.named} with it, ${Math.round(t.before.right)} and ${Math.round(t.after.right)} of them right. Gain ${t.gain.toFixed(3)}, standard error ${t.error.toFixed(3)}.`);
+    lines.push(`Learned from ${from.length} earlier ${span}${from.length === 1 ? "" : "s"}: higher ${higher}, sharper ${sharper}, together ${together}. Tried out on ${t.students} students of a later one, of whom ${t.failed} failed a class: expected ${t.before.named} to fail without it and ${t.after.named} with it, ${Math.round(t.before.right)} and ${Math.round(t.after.right)} of them right. Gain ${t.gain.toFixed(3)}, standard error ${t.error.toFixed(3)}.`);
   }
   return [...lines, `Totals only. Groups under ${SMALLEST_GROUP} students are left out.`].join("\n");
 }

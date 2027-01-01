@@ -13,6 +13,7 @@ import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
 const settings = (recordsDate) => ({ term: "Past", termStarts: "", termEnds: "", recordsDate, passingMark: 60, schoolDays: null });
+const SETTINGS = settings("2026-11-10");
 const read = (files, date) => buildRoster(files.map((f) => readTable(f.name, f.text)), settings(date));
 // A made-up semester at a school where grades go up by 3 points toward the end.
 const early = (date, seed) => read(sampleFiles({ earlier: true, count: 400, seed }), date);
@@ -20,7 +21,7 @@ const semester = (date, seed) => pastSemester([setOf(early(date, seed))], read(s
 const [spring, fall] = [semester("2026-04-14", 777), semester("2026-11-10")];
 
 test("learning: semesters are told apart by date, and a second test of one replaces the first", () => {
-  assert.deepEqual(["2026-08-01", "2026-12-31", "2027-01-25", "2027-01-26", "2027-07-31"].map(semesterOf), ["Fall 2026", "Fall 2026", "Fall 2026", "Spring 2027", "Spring 2027"]);
+  assert.deepEqual(["2026-08-01", "2026-12-31", "2027-01-25", "2027-01-26", "2027-07-31"].map((d) => semesterOf(d)), ["Fall 2026", "Fall 2026", "Fall 2026", "Spring 2027", "Spring 2027"]);
   const both = withSemester(withSemester([], fall), spring);
   assert.deepEqual(both.map((s) => s.name), ["Spring 2026", "Fall 2026"]);
   const again = semester("2026-10-01");
@@ -32,20 +33,20 @@ test("learning: takes two semesters, learns from the older one, and is used when
   const learned = learnFrom([spring, fall]);
   assert.deepEqual([learned.from, learned.tested.name, learned.version], [["Spring 2026"], "Fall 2026", RULESET.version]);
   const { before, after, failed, better } = learned.tested;
-  assert.ok(learned.higher > 0 && better && learned.used && isUsed(learned));
+  assert.ok(learned.higher > 0 && better && learned.used && isUsed(learned, SETTINGS));
   assert.ok(Math.abs(after.expected - failed) < Math.abs(before.expected - failed) / 2);
   assert.ok(after.f1 > before.f1);
   // Turned off, or learned with other rules, it is not used.
-  assert.equal(isUsed({ ...learned, used: false }), false);
-  assert.equal(isUsed({ ...learned, version: "0" }), false);
-  assert.equal(isUsed(null), false);
+  assert.equal(isUsed({ ...learned, used: false }, SETTINGS), false);
+  assert.equal(isUsed({ ...learned, version: "0" }, SETTINGS), false);
+  assert.equal(isUsed(null, SETTINGS), false);
 });
 
 test("learning: is not used when the newer semester went another way", () => {
   // Fewer students did well at the end than before.
   const other = { ...fall, cases: fall.cases.map((c, i) => (i % 6 ? c : { ...c, failed: true })) };
   const learned = learnFrom([spring, other]);
-  assert.deepEqual([learned.tested.better, learned.used, isUsed(learned)], [false, false, false]);
+  assert.deepEqual([learned.tested.better, learned.used, isUsed(learned, SETTINGS)], [false, false, false]);
 });
 
 test("learning: what was learned before is tried out on a new semester, never on one it knows", () => {

@@ -135,14 +135,14 @@ export function addCheck(records, { studentId, term, course, mark, verdict }) {
 // One prediction for every student, including those with no signs and those with too little
 // data. Without them, nobody could later count the students the tool missed.
 export function addPredictions(records, roster, scored) {
-  const { term, termEnds, recordsDate, schoolDays, passingMark, periodOver } = roster.settings;
+  const { term, termEnds, recordsDate, schoolDays, passingMark, periodOver, wholeYear } = roster.settings;
   const period = periodDays(roster.settings);
   const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
   const { scorer, target, rules, listLength } = scored;
 
   roster.students.forEach((student, i) => {
     const { level, order, flagged, keptPlace, score, reach, beyond, risk, attendance, reasons, missing, checkMarks } = scored.results[i];
-    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), ...(periodOver && { periodOver }), passingPercent: passingMark };
+    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), ...(periodOver && { periodOver }), ...(wholeYear && { wholeYear }), passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
     // The id is built from its contents, so opening the same file again adds nothing.
@@ -240,19 +240,21 @@ export function fromWorkFile(text) {
 const text = (...values) => values.every((v) => typeof v === "string");
 const number = (...values) => values.every(Number.isFinite);
 const numberOrNull = (...values) => values.every((v) => v === null || Number.isFinite(v));
+const yesOrNo = (value) => value === undefined || typeof value === "boolean";
 const validMark = (mark) => text(mark) || numberOrNull(mark);
 const validCourse = (c) => text(c?.name) && validMark(c.mark) && (c.earlier === undefined || (Array.isArray(c.earlier) && c.earlier.every(validMark)));
 const validFacts = (s) =>
   text(s?.studentId) && numberOrNull(s.gradeLevel, s.daysEnrolled, s.daysAbsent, s.attendanceRate) && Array.isArray(s.courses) && s.courses.every(validCourse);
 
 // What learnFrom() in learning.js returned.
-function validLearned({ version, from, higher, sharper, together, tested: t, used }) {
+function validLearned({ version, wholeYear, from, higher, sharper, together, tested: t, used }) {
   return (
     text(version, t?.name) &&
     Array.isArray(from) &&
     text(...from) &&
     number(higher, sharper, together, t.students, t.failed, t.gain, t.error) &&
     [t.before, t.after].every((x) => number(x?.expected, x?.named, x?.right) && numberOrNull(x.f1)) &&
+    yesOrNo(wholeYear) &&
     typeof used === "boolean" &&
     typeof t.better === "boolean"
   );
@@ -264,6 +266,7 @@ function validRoster(r) {
     text(s?.term, s?.termStarts ?? "", s?.termEnds, s?.recordsDate) &&
     Object.values(s.absentCodes ?? {}).every((v) => typeof v === "boolean") &&
     Number.isFinite(s.passingMark) &&
+    yesOrNo(s.wholeYear) &&
     numberOrNull(s.schoolDays, s.termDays ?? null) &&
     Array.isArray(restartsOf(s)) &&
     text(...restartsOf(s)) &&
