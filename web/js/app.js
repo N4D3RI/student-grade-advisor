@@ -900,6 +900,20 @@ const issueList = (issues) =>
   issues.length > 0 &&
   h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`));
 
+// What to say about those with no sign when something is missing. Before the first grades that is
+// everyone, so there it tells who has nothing from before either.
+function unknownTexts(all) {
+  const { has, settings } = state.roster;
+  const unknown = all.filter((e) => e.result.level === "not_enough_data");
+  const fresh = unknown.filter((e) => e.result.score === null).length;
+  if (has.grades || fresh > all.length / 2) return [unknown.length > 0 && `${plural(unknown.length, "student")} ${unknown.length === 1 ? "has" : "have"} too little information to judge.`];
+  const fine = unknown.length - fresh;
+  return [
+    fine > 0 && `${plural(fine, "other student")} had no warning sign before this ${spanOf(settings)}.`,
+    fresh > 0 && `${plural(fresh, "student")} ${fresh === 1 ? "has" : "have"} no earlier records. If they are new, ask their last school for grades and attendance.`,
+  ];
+}
+
 function weekPage() {
   const { settings } = state.roster;
   const all = entries();
@@ -913,7 +927,6 @@ function weekPage() {
   for (const { studentId } of above) log.markShown(log.predictionFor(state.records, studentId, settings.term));
   const seen = plan.chosen.filter((e) => e.seenOn).length;
   const left = plan.chosen.length - seen;
-  const unknown = all.filter((e) => e.result.level === "not_enough_data").length;
   const { since, byStudent, gone } = state.changes;
 
   const perWeek = h("input", {
@@ -935,7 +948,7 @@ function weekPage() {
     plan.tied > 0 && `${plural(plan.tied, "more student")} ${plan.tied === 1 ? "ranks" : "rank"} the same as the last one here. Names decided the cut.`,
     plan.waiting > 0 && `${plural(plan.waiting, "other student")} with signs in their grades ${plan.waiting === 1 ? "is" : "are"} waiting for a later week.`,
     plan.aside > 0 && `${plural(plan.aside, "student")} you have seen ${plan.aside === 1 ? "is" : "are"} set aside so that others get a turn. Newer records bring them back after ${WEEKS_ASIDE} weeks, or sooner if they are failing another class.`,
-    unknown > 0 && `${plural(unknown, "student")} ${unknown === 1 ? "has" : "have"} too little information to judge.`,
+    ...unknownTexts(all),
   ].filter(Boolean);
 
   const groups = Object.entries(CHANGES).map(([kind, title]) =>

@@ -340,8 +340,20 @@ test("a class with no mark yet counts for less as the semester goes on", () => {
   const none = (prior) => one({ courses: [course(null), course("")], prior }, CONTEXT, RULESET);
   assert.equal(none(null).score, null, "nothing to go on");
   assert.ok(none({ gpa: 1.5 }).score > none({ gpa: 3.5 }).score);
-  assert.equal(none({ gpa: 1.5 }).level, "not_enough_data", "history alone is not a sign");
-  assert.equal(one({ courses: [], prior: { gpa: 1.5 } }, CONTEXT, RULESET).score, null);
+  assert.equal(none({ gpa: 2.5 }).level, "not_enough_data", "history alone does not rule anything out");
+});
+
+test("a student whose classes are not in the files is taken to have the usual number", () => {
+  const listed = (courses, prior) => one({ courses, prior }, { ...CONTEXT, schoolDaysElapsed: 1 }, RULESET);
+  const six = Array.from({ length: 6 }, (_, i) => course(null, `Class ${i}`));
+  for (const prior of [{ gpa: 1.5 }, { gpa: 3.5, attendanceRate: 0.8 }, { courses: [course("D"), course("B", "Art")] }]) {
+    const [none, all] = [listed([], prior), listed(six, prior)];
+    assert.ok(none.score > 0);
+    assert.deepEqual([none.score, none.reach, none.beyond], [all.score, all.reach, all.beyond]);
+  }
+  assert.ok(listed([], { gpa: 1.2 }).score > listed([], { gpa: 1.8 }).score, "a list by GPA alone has an order");
+  assert.equal(listed([], null).score, null, "nothing to go on");
+  assert.equal(listed([], { failedClasses: 1 }).score, null);
 });
 
 test("where marks start over, finished grading periods count as much as the current one", () => {
@@ -661,6 +673,21 @@ test("shipped rules: last year", () => {
   assert.deepEqual(strengths(real({ prior }, 60)), [], "this year's marks say more by now");
   assert.deepEqual(strengths(real({ prior: { ...prior, gpa: 2 } }, 20)), []);
   assert.deepEqual(strengths(real({ prior: { failedClasses: 1 } }, 60)), ["failed_last_term:some"]);
+});
+
+test("shipped rules: a low GPA is a sign until half of the classes have a mark", () => {
+  const prior = { gpa: 1.9, attendanceRate: 0.98, failedClasses: null };
+  const marks = (...list) => real({ prior, courses: list.map((mark, i) => course(mark, `Class ${i}`)) }, 60);
+  assert.deepEqual(strengths(real({ prior, courses: [] }, 60)), ["low_start:some"], "a file with nothing but a GPA");
+  assert.deepEqual(strengths(marks(null, null)), ["low_start:some"]);
+  assert.deepEqual(strengths(marks(null, null, 85)), ["low_start:some"]);
+  assert.deepEqual(strengths(marks(null, 85)), []);
+  assert.deepEqual(marks(null).reasons[0].values, { gpa: 1.9 });
+  // Only one of the two rules about a low start is shown, the one that says more.
+  const both = real({ prior: { ...prior, attendanceRate: 0.9 }, courses: [course(null)] }, 20);
+  assert.deepEqual(both.reasons.map((r) => [r.rule, r.values]), [["low_start", { gpa: 1.9, attendanceRate: 0.9 }]]);
+  assert.deepEqual(strengths(real({ prior: { ...prior, gpa: 2 }, courses: [course(null)] }, 1)), []);
+  assert.deepEqual(strengths(real({ prior: { ...prior, gpa: null }, courses: [course(null)] }, 1)), [], "an unknown GPA is no sign");
 });
 
 test("shipped rules: a file with only this term's basics is enough", () => {

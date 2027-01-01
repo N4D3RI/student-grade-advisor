@@ -79,7 +79,7 @@ risk, attendance, reasons, missing, checkMarks }`
 | --- | --- |
 | `failing_courses`, `close_to_failing` | `{ courses: [{ name, mark, periods, needed }], graded }`, lowest mark first. `periods` is only there for a class with `earlier` marks: those and the current one. `mark` then stands for the semester so far |
 | `failed_last_term` | `{ failedClasses, classes: [{ name, mark }] }`, with `classes` only when they were counted from last semester's marks |
-| `low_start` | `{ gpa, attendanceRate }`, both from last year |
+| `low_start` | `{ gpa, attendanceRate }` from before this semester. `attendanceRate` is only there when it was part of the reason |
 | `missed_days` | `{ rate, daysAbsent, daysEnrolled }`, `daysAbsent` is `null` if only a percent was given |
 
 `needed` is the average percent needed on the remaining work to end at the
@@ -106,7 +106,8 @@ Urgency comes from the chance of failing at least one class.
    usual failed that class last semester, because some classes are harder than
    others. It counts for less as the semester goes on. Several such classes all
    rest on the same guess, so they don't add up like classes with a mark: four of
-   them count for two, and nine for three.
+   them count for two, and nine for three. A student whose classes are not in the
+   files is taken to have six, none of them with a mark.
    The GPA and last semester's marks do not say everything about the time before.
    With the same ones, ninth graders fail more often and seniors less, so they are
    read 2 points higher for each grade level. They are read lower by 20 points times
@@ -197,6 +198,18 @@ was behind both, with 76.9%.
   at the US colleges, version 9 to 10 went from 80.2% to 80.8%, and version 11 to
   12 from 80.8% to 82.2%. At the US high schools, version 12 to 13 went from 86.2% to
   86.5%, and ninth graders and seniors now stand much closer to where they should.
+* **On the first day a low GPA is now a sign of its own** (version 14). Only students
+  with a sign get a place on the list, and until then that took a class failed last
+  semester, or a GPA below 2.0 together with last year's attendance below 95%. So a file
+  with nothing but GPAs gave an empty list. At the US high schools, on students set
+  aside, 41% of those who get a sign by the new rule alone failed a class, against 27% of
+  everyone. Of those who failed a class, 73% now have a sign, up from 65%, and the top of
+  the list stays as good as it was. With only a GPA known, 63% of those with a sign
+  failed a class. The sign ends once half of a student's classes have a mark. One part of
+  the rule to pass failed: the gain for Hispanic students was 2.8 points smaller than for
+  white students, because more of them had a sign already (69% against 55%). Of the
+  failing students without one, 20% get it in both groups. At the US colleges, checked
+  after that, no group got it less often than white students.
 * **Once there were marks, no group was left out.** Split by sex, town or country,
   boarding, home internet, mother's education and parents together or apart, no
   group in China or Portugal failed more often than its urgency suggested, beyond
