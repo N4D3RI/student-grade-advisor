@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { chanceOfFailing, learn, NOTHING_LEARNED, tryOut } from "./learn.js";
 import { RULESET } from "./rules.js";
-import { outlookOf, scoreAll } from "./score.js";
+import { outlookOf, scoreAll, withClasses } from "./score.js";
 
 // The same numbers every time, spread evenly from 0 to 1.
 function dice(seed) {
@@ -40,6 +40,11 @@ test("learning: with nothing learned it is the chance behind the score", () => {
   const { score } = scoreAll([student], context, RULESET).results[0];
   near(-Math.log(1 - chanceOfFailing(outlookOf(student, context, RULESET))), score, 1e-4);
   assert.equal(outlookOf({ studentId: "s2", courses: [] }, context, RULESET), null);
+  // The same with a class that others failed last semester, which is why the context comes from withClasses().
+  const others = [50, 50, 90].map((mark, k) => ({ studentId: `o${k}`, courses: [], prior: { courses: [{ name: "Chemistry", mark }, { name: "Art", mark: 90 }] } }));
+  const harder = scoreAll([student, ...others], context, RULESET).results[0].score;
+  assert.ok(harder > score);
+  near(-Math.log(1 - chanceOfFailing(outlookOf(student, withClasses([student, ...others], context), RULESET))), harder, 1e-4);
 });
 
 test("learning: finds how a school differs, and small schools need clear evidence", () => {

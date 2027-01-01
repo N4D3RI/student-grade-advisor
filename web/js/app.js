@@ -891,7 +891,7 @@ function fileNotices() {
   const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
   const early = !has.grades && students.some((s) => s.courses.length);
   return [
-    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on attendance and earlier grades, and it misses more students than it will later.`)),
+    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on attendance and earlier grades, and it misses more students than it will later. In tests on US college records it also placed Black and international students too low, so go by what you and their teachers know as well.`)),
     absent && !early && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
     issueList(issues),
   ];

@@ -4,7 +4,7 @@
 // so changing what the tool looks for never means changing this code, and
 // every stored result can name the exact version that produced it.
 
-import { FACTS, studentFacts } from "./facts.js";
+import { classesBefore, FACTS, studentFacts } from "./facts.js";
 
 const OPERATORS = {
   // Each returns true, false, or null for "cannot tell from what is known".
@@ -26,10 +26,10 @@ export function validateRuleset(ruleset) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   const { urgency: u } = ruleset.settings;
-  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
+  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
     if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
-  for (const key of ["settle", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
+  for (const key of ["settle", "hardClassSteady", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
   if (ruleset.settings.fullPeriodDays <= 0) fail("settings.fullPeriodDays must be above 0");
   for (const key of ["sure", "doubt"]) if (u[key] <= 0 || u[key] >= 1) fail(`settings.urgency.${key} must be between 0 and 1`);
   const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
@@ -95,9 +95,11 @@ function applyRule(rule, facts, grade, day) {
  *
  * A class with no mark yet is taken to stand at the usual level. There, last
  * year's GPA and last semester's marks count for half each, since the class
- * itself says nothing yet. It counts for less as the term goes on, because a
- * class still without a mark then is probably not one that gets graded. That is
- * its weight.
+ * itself says nothing yet. It stands lower where more students than usual failed
+ * that class last semester, and never higher. It counts for less as the term
+ * goes on, because a class still without a mark then is probably not one that
+ * gets graded. That is its weight. Several such classes all rest on the same
+ * guess, so they don't add up like classes with a mark: four count for two.
  *
  * Where marks started over and the ones from before are not known, a mark only
  * rests on the days since then. It is treated like a mark that early in a term.
@@ -115,12 +117,16 @@ function outlook({ classes, remaining, facts, history, daysKnown }, u) {
   const rate = Math.max(facts.absence_rate.min, 0);
   // One day missed in the first week is a high rate, but says little yet.
   const sure = daysKnown === null ? 1 : daysKnown / (daysKnown + u.absenceDays);
+  const noMark = classes.filter(({ margin }) => margin === null).length;
+  const share = noMark === 0 ? 1 : noMark ** u.noMarkPower / noMark;
+  const harder = (past) => (past === null ? 0
+    : u.hardClass * Math.max(0, Math.log((past.failed + u.hardClassSteady) / (past.expected + u.hardClassSteady))));
   const strain = Math.sqrt(remaining) * u.absence * sure * Math.max(0, rate - u.absenceFrom);
-  return classes.map(({ margin, check, last, gone }) => {
+  return classes.map(({ margin, check, last, past, gone }) => {
     const pull = (1 - gone) / (1 + gone / u.settle);
-    const usualHere = last !== null ? usual + u.sameClass * (last - usual) : margin === null ? withoutMark : usual;
+    const usualHere = last !== null ? usual + u.sameClass * (last - usual) : margin === null ? withoutMark - harder(past) : usual;
     return {
-      weight: margin === null ? pull : 1,
+      weight: margin === null ? pull * share : 1,
       most: check ? u.doubt : u.sure, // the chance of failing never goes above this
       end: (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain, // points above passing
       move: u.floor + u.spread * (1 - gone),
@@ -133,7 +139,10 @@ const chanceOf = ({ most, end, move }, extra = 0) =>
   // 1.7 makes this curve match a normal one with `move` as its deviation.
   most / (1 + Math.exp((1.7 * (end + extra)) / move));
 
-/** What learn.js needs to know about a student, or null when there is nothing to go on. */
+/** A context that also says how often each class was failed last semester. scoreAll() adds this by itself. */
+export const withClasses = (students, context) => ({ ...context, classesBefore: classesBefore(students, context.passingPercent) });
+
+/** What learn.js needs to know about a student, or null when there is nothing to go on. Takes a context from withClasses(). */
 export function outlookOf(student, context, ruleset) {
   const read = studentFacts(student, context, ruleset.settings);
   return outlook(read, ruleset.settings.urgency)?.map(({ weight, most, end, move }) => ({ weight, most, x: (1.7 * end) / move })) ?? null;
@@ -313,7 +322,8 @@ export function scoreAll(students, context, ruleset) {
   }
   const listLength = chosen ?? Math.ceil(students.length * ruleset.settings.listShare);
 
-  const scored = students.map((student) => scoreOne(student, context, ruleset));
+  const known = withClasses(students, context);
+  const scored = students.map((student) => scoreOne(student, known, ruleset));
   rankCheckIns(scored.filter((s) => s.onGrades), ruleset.settings, listLength);
   rank(scored.filter((s) => s.onAttendance), (s) => s.rate, (s) => s.result.attendance, listLength);
 

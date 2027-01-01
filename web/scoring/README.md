@@ -8,8 +8,8 @@ It is plain JavaScript with no dependencies. It makes no network requests and
 stores nothing.
 
 **These rules are on trial.** The order of the list did well on past records
-from schools in China, Portugal and Brazil, but has not been tested on a US
-school.
+from schools in China, Portugal and Brazil, and on the first day at three US
+colleges, but has not been tested at a US high school.
 `rules.js` gives the source of every cutoff and marks the guesses.
 
 ```js
@@ -28,7 +28,7 @@ class's marks from the grading periods of this semester that are over. `confirme
 true` says someone checked a very low mark and it is right. `prior` is last
 year's GPA (on a 4 point scale) and attendance, then last semester: the number
 of classes failed, and the marks. Without a number, the failing marks are
-counted. Use `null` for anything unknown, never 0. Only `studentId` is required.
+counted. The marks of the whole roster also show which classes are hard to pass. Use `null` for anything unknown, never 0. Only `studentId` is required.
 Day counts are used before `attendanceRate`, and `schoolDaysElapsed` stands in
 for a missing `daysEnrolled`. List classes that have no mark yet, because they
 count too.
@@ -98,9 +98,13 @@ Urgency comes from the chance of failing at least one class.
    last semester. If they had the same class last semester, its mark then is half
    of what is usual there. The pull is strong in the first weeks and small after
    midterm. Absences take a little off, and less in the first weeks, when one
-   missed day is already a high rate. A class with no mark yet stands at the usual
-   level, where the GPA and last semester's marks then count for half each, and it
-   counts for less as the semester goes on.
+   missed day is already a high rate.
+   A class with no mark yet stands at the usual level, where the GPA and last
+   semester's marks then count for half each. It stands lower if more students than
+   usual failed that class last semester, because some classes are harder than
+   others. It counts for less as the semester goes on. Several such classes all
+   rest on the same guess, so they don't add up like classes with a mark: four of
+   them count for two, and nine for three.
 3. The result is compared with how far marks still tend to move in the time left.
    Three points above passing is precarious in week three and fairly safe in the
    last week. This gives a chance of failing each class.
@@ -124,7 +128,7 @@ failing the most classes first, then the lowest mark.
 | When | Real records | Ranked above, simple list | This list | List of 20%, simple list | This list |
 | --- | --- | --- | --- | --- | --- |
 | Before the first mark | China | 87.3% | 89.2% | 87.8% | 89.4% |
-| Before the first mark | US colleges | 79.8% | 80.8% | 28.8% | 30.1% |
+| Before the first mark | US colleges | 79.8% | 82.2% | 28.8% | 31.3% |
 | August 30 to October 16 | China | 87.7% | 91.3% | 79.8% | 85.1% |
 | A third of the year | Portugal | 91.5% | 92.2% | 83.6% | 85.5% |
 | Midterm | China | 91.4% | 93.2% | 91.3% | 93.4% |
@@ -146,13 +150,17 @@ averages a failing mark over the two quarters of a semester in one of three
 subjects. The results for China and Portugal are from version 6. Later versions
 give the same ones to 0.1 points, because they only change what happens where marks
 start over, what is usual in a class without a mark, and who comes first, which is
-not by `score` [since version 11](#who-comes-first).
+not by `score` [since version 11](#who-comes-first). Before the first mark,
+version 12 ranks the Chinese students up to 0.4 points better than version 11.
 
 The US colleges are two in a practice sample of university records from 1988 to
 2018, with half of the students set aside beforehand, or 137,000 semesters. Those
 records have final grades only, so they can test the first day and nothing later.
 One student in ten failed a class there each semester, so even a perfect list of
-20% would be half students who pass.
+20% would be half students who pass. A third college in the sample records no Fs
+and was not used for anything before version 12. With a D or lower counted as
+failing, the list ranked 77.8% correctly there and a list by GPA 77.4%. Version 11
+was behind both, with 76.9%.
 
 * **Trained models did little better.** Trained on the Chinese school's own
   records and tried on students or semesters they had not seen, they reached
@@ -164,20 +172,25 @@ One student in ten failed a class there each semester, so even a perfect list of
   rule written down first. Version 4 to 5 went from 92.3% to 93.1% at midterm.
   Version 5 to 6 went from 93.1% to 93.2%, and from 91.8% to 92.2% when 15% of
   marks were missing. Version 7 to 8 went from 93.7% to 94.3% after the first
-  quarter in Brazil, and from 93.9% to 94.7% after the third. Version 9 to 10 went
-  from 80.2% to 80.8% before the first mark at the US colleges.
+  quarter in Brazil, and from 93.9% to 94.7% after the third. Before the first mark
+  at the US colleges, version 9 to 10 went from 80.2% to 80.8%, and version 11 to
+  12 from 80.8% to 82.2%.
 * **Once there were marks, no group was left out.** Split by sex, town or country,
   boarding, home internet, mother's education and parents together or apart, no
   group in China or Portugal failed more often than its urgency suggested, beyond
   the margin of error of 1 to 3 points.
 * **Before the first mark, some groups are placed too low.** In the US records
-  21.2% of Black students failed a class, against 17.5% of all students with the
-  same urgency. For international students it was 14.2% against 11.0%. Hispanic
-  and Asian students and men failed about 1 point more often than their urgency
-  suggested, and women 1 point less. A list by GPA has the same gaps, because they
-  come from what earlier grades do not show. So use the list of the first days
-  beside what teachers and counselors already know. These traits were used only
-  for these checks.
+  21.3% of Black students failed a class, against 18.0% of all students with the
+  same urgency. For international students it was 14.2% against 11.2%. At the third
+  college, with a D or lower counted as failing, it was 27.0% against 19.7% and
+  14.3% against 13.5%. Hispanic and Asian students and men failed about 1 point more
+  often than their urgency suggested, and women 1 point less. Version 12 set out to
+  close these gaps, and only made them about a tenth smaller. A model trained on
+  everything in the records except race, sex and place left the one for Black
+  students just as large, so the reasons are not in earlier grades. A list by GPA
+  does no better: its gap is a little smaller for Black students and larger for
+  international ones. So use the list of the first days beside what teachers and
+  counselors already know. These traits were used only for these checks.
 
 What this does not show:
 
@@ -307,10 +320,11 @@ evidence to move, so a small school does not jump to conclusions.
 
 ```js
 import { learn, tryOut } from "./learn.js";
-import { outlookOf } from "./score.js";
+import { outlookOf, withClasses } from "./score.js";
 
 // One case for each student, from partway through a semester that is over.
-const cases = [{ classes: outlookOf(student, context, RULESET), failed: true }];
+const known = withClasses(students, context); // how often each class was failed before
+const cases = [{ classes: outlookOf(student, known, RULESET), failed: true }];
 const learned = learn(olderSemester); // { higher, sharper, together }
 const { before, after, better } = tryOut(newerSemester, learned);
 ```

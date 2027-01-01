@@ -192,10 +192,33 @@ function readLastTerm(listed, passingPercent) {
   const byClass = new Map(marked.map(({ name, margin }) => [sameClass(name), margin]));
   byClass.delete("");
   return {
+    marked,
     average: marked.length === 0 ? null : marked.reduce((sum, { margin }) => sum + margin, 0) / marked.length,
     marginIn: (name) => byClass.get(sameClass(name)) ?? null,
     failed: marked.filter(({ margin }) => margin < 0).sort((a, b) => a.margin - b.margin).map(({ name, mark }) => ({ name, mark })),
   };
+}
+
+/**
+ * How often each class was failed last semester, by everyone on the roster.
+ * Some classes are harder than others, and that is all there is to go on for a
+ * student who is new to one and has no mark in it yet.
+ */
+export function classesBefore(students, passingPercent) {
+  const all = { marked: 0, failed: 0 };
+  const classes = new Map();
+  for (const { prior } of students) {
+    for (const { name, margin } of readLastTerm(prior?.courses, passingPercent).marked) {
+      const key = sameClass(name);
+      if (!classes.has(key)) classes.set(key, { marked: 0, failed: 0 });
+      for (const count of [all, classes.get(key)]) {
+        count.marked += 1;
+        count.failed += Number(margin < 0);
+      }
+    }
+  }
+  classes.delete("");
+  return { all, classes };
 }
 
 /**
@@ -257,6 +280,16 @@ export function studentFacts(student, context, settings) {
   const failedBefore = failedClasses !== null || lastTerm.average === null
     ? { failedClasses } : { failedClasses: lastTerm.failed.length, classes: lastTerm.failed };
 
+  // How many failed a class last semester, and how many would have if it were like
+  // the others. What is usual comes from everyone else's marks, so that a worse
+  // record never makes a student's own classes look easier.
+  const { all, classes: before } = context.classesBefore ?? {};
+  const pastOf = (name) => {
+    const past = before?.get(sameClass(name));
+    const others = past ? all.marked - lastTerm.marked.length : 0;
+    return others > 0 ? { failed: past.failed, expected: (past.marked * (all.failed - lastTerm.failed.length)) / others } : null;
+  };
+
   const failing = (margin) => margin < 0;
   const low = (margin) => margin >= 0 && margin < lowMargin;
   const close = (margin) => margin >= 0 && margin < closeMargin;
@@ -288,7 +321,8 @@ export function studentFacts(student, context, settings) {
     checkMarks: doubtful.map(({ name, mark }) => ({ name, mark })),
     // One entry for every class, as points above passing. null where there is no mark.
     classes: courses.map((course) => ({
-      margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name), gone: restsOn(course),
+      margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name),
+      past: pastOf(course.name), gone: restsOn(course),
     })),
     // What is usual for the student from before this semester, as points above passing. null where it is not known.
     history: {

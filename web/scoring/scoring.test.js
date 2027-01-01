@@ -200,17 +200,19 @@ test("a worse record never lowers urgency, for any mix of marks, day, absences a
     const marks = Array.from({ length: 1 + random(8) }, () => 20 + random(81));
     const day = 1 + random(89);
     // Some classes have no mark yet, and some were not taken last semester.
-    if (random(4) === 0) marks[random(marks.length)] = null;
+    for (let blanks = random(4) === 0 ? 1 + random(marks.length) : 0; blanks > 0; blanks--) marks[random(marks.length)] = null;
     const last = marks.map(() => (random(3) === 0 ? null : random(101)));
     // In half of them marks started over, and for some classes the marks before that are known.
     const earlier = marks.map(() => (random(2) ? 20 + random(81) : null));
     const periodDays = random(2) ? 1 + random(day) : null;
     const record = { marks, earlier, last, absent: random(day), gpa: random(2) ? random(40) / 10 : null, failedClasses: random(2) ? random(4) : null };
     const named = (list) => list.map((mark, k) => course(mark, `Class ${k}`));
-    const score = ({ marks, earlier, last, absent, gpa, failedClasses }) => one({
+    // Some others on the roster, who may have failed the same classes last semester.
+    const others = Array.from({ length: random(6) }, (_, k) => student({ studentId: `other ${k}`, prior: { courses: named(marks.map(() => 30 + random(71))) } }));
+    const score = ({ marks, earlier, last, absent, gpa, failedClasses }) => scoreAll([student({
       courses: named(marks).map((c, k) => (periodDays && earlier[k] !== null ? { ...c, earlier: [earlier[k]] } : c)),
       daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses, courses: named(last) },
-    }, { ...CONTEXT, schoolDaysElapsed: day, periodDays }, RULESET).score;
+    }), ...others], { ...CONTEXT, schoolDaysElapsed: day, periodDays }, RULESET).results[0].score;
     const before = score(record);
     const which = random(marks.length);
     const lower = (list, least) => list.map((mark, k) => (k === which && mark !== null ? least + random(mark - least + 1) : mark));
@@ -250,6 +252,37 @@ test("urgency matches a hand count", () => {
   near(at([course(null)], both(80, 50)), -0.1875 * Math.log(1 - chance((15 - 5 + 20) / 2)));
   // Once there is a mark, the GPA alone does as well.
   near(at([course(60, "New")], both(80, 50)), at([course(60, "New")], { prior: { gpa: 2, failedClasses: 1 } }));
+  // Several classes without a mark count for the square root of how many there are.
+  const blank = (n, ...marked) => at([...marked, ...Array.from({ length: n }, (_, k) => course(null, `New ${k}`))], { prior: { gpa: 2 } });
+  for (const [n, counted] of [[1, 1], [2, Math.SQRT2], [4, 2], [9, 3]]) near(blank(n), -counted * 0.1875 * Math.log(1 - chance(15)));
+  // Three marks of 75 leave the usual level where it was, and each of them counts in full.
+  near(blank(4, course(75), course(75), course(75)), -(3 + 2 * 0.1875) * Math.log(1 - chance(15)));
+});
+
+test("a class that many failed last semester is taken to be harder, until there is a mark", () => {
+  // 40 others. 15 of 20 failed Biology and 1 of 20 Art. Everyone had English too, and 4 of 40 failed that: 20 of 80 marks in all.
+  const others = Array.from({ length: 40 }, (_, k) => student({
+    studentId: `other ${k}`, prior: { courses: [k < 20 ? course(k < 15 ? 50 : 75, "Biology A") : course(k < 21 ? 50 : 75, "Art"), course(k % 10 === 0 ? 50 : 75, "English 9")] },
+  }));
+  const score = (courses, prior = { gpa: 2 }, roster = others) =>
+    scoreAll([student({ courses, prior }), ...roster], { ...CONTEXT, schoolDaysElapsed: 0 }, RULESET).results[0].score;
+  // On the first day a mark can still move 12 points. 15 failed where 20 * 20 / 80 = 5 would have been usual.
+  const chance = (expected) => 0.98 / (1 + Math.exp((1.7 * expected) / 12));
+  const hard = score([course(null, "Biology B")]);
+  assert.ok(Math.abs(hard + Math.log(1 - chance(15 - 8 * Math.log((15 + 2) / (5 + 2))))) < 1e-4);
+  // An easy class and one that nobody knows are both taken to be like the others.
+  const unknown = score([course(null, "Drama")]);
+  assert.ok(hard > unknown);
+  assert.equal(score([course(null, "Art")]), unknown);
+  assert.equal(score([course(null, "")]), unknown);
+  assert.equal(score([course(null, "Biology B")], { gpa: 2 }, []), unknown, "no one to compare with");
+  // A failing mark of the student's own never makes the other classes look easier than before.
+  const own = (mark) => score([course(null, "Biology B")], { gpa: 2, failedClasses: 1, courses: [course(mark, "Band")] });
+  assert.ok(own(59.9) > own(60));
+  // A mark in the class says more, and so does the student's own mark from last semester.
+  assert.equal(score([course(70, "Biology B")]), score([course(70, "Drama")]));
+  const before = (name) => ({ gpa: 2, courses: [course(75, name)] });
+  assert.equal(score([course(null, "Biology B")], before("Biology A")), score([course(null, "Drama")], before("Drama")));
 });
 
 test("last semester's marks are matched by class, and stand in for what was not given", () => {
@@ -519,6 +552,8 @@ test("a malformed rule set is refused", () => {
     (r) => { r.settings.fullPeriodDays = 0; },
     (r) => { r.settings.urgency.settle = 0; },
     (r) => { r.settings.urgency.sure = 1; },
+    (r) => { r.settings.urgency.hardClassSteady = 0; },
+    (r) => { delete r.settings.urgency.hardClass; },
     (r) => { delete r.settings.help; },
     (r) => { r.settings.help.points = 0; },
     (r) => { r.settings.help.passesAll = -1; },
