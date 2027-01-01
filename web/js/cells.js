@@ -9,6 +9,9 @@ export const NOT_GRADED = new Set(["P", "PASS", "W", "WD", "NG", "CR", "EX"]);
 // Normal in an export, but no mark yet.
 export const NO_GRADE = new Set(["", "-", "--", "N/A", "NA", "I", "INC"]);
 
+// Spreading a long list into Math.max() fails from about 120,000 numbers on.
+export const largest = (numbers) => numbers.reduce((a, b) => Math.max(a, b), -Infinity);
+
 export const cell = (row, i) => (row.cells[i] ?? "").trim();
 export const isPercent = (v) => /^\d+(\.\d+)?\s*%?$/.test(v) && parseFloat(v) <= 120;
 export const isLetter = (v) => /^([A-D][+-]?|[EF])$/i.test(v);
