@@ -1,7 +1,6 @@
-// Turns reason codes into plain words, and suggests a next step.
-// The suggestions are PLACEHOLDERS until the research on what helps is in. The one for students
-// far behind follows the federal guide on dropout prevention (see web/README.md), which found
-// moderate evidence for one adult who follows a student closely.
+// Turns reason codes into plain words, and suggests a next step. The steps come from what has helped high
+// school students in trials of other programs ("What to do next" in web/README.md). A check-in by itself
+// has not been shown to help, so every step leads to something else.
 
 const classes = (n) => `${n} ${n === 1 ? "class" : "classes"}`;
 export const markText = (mark) => (mark === null ? "No grade" : typeof mark === "number" ? `${mark}%` : mark);
@@ -62,29 +61,42 @@ export function missingText({ missing }, has = ALL) {
 // For students too far behind for a check-in alone.
 export const BEYOND = "Even much better work from here on would probably not be enough to pass every class.";
 
-export function nextStep(result, has = ALL) {
+// The page never leads to another site, so a trial is named here and linked in the README.
+const TRIALS = {
+  family: "In a trial at 22 schools in West Virginia, students failed 27% fewer classes when their families got a text every week about missing work and missed classes (Bergman and Chan, 2021).",
+  absences: "In a trial with 28,080 students, at least 10% fewer were chronically absent when their families were told how many days they had missed (Rogers and Feller, 2018).",
+  team: "In a trial at 11 high schools, 29% of ninth graders failed a class where their teachers met about each of them and kept in touch with families, and 41% elsewhere (American Institutes for Research, 2019).",
+};
+
+// What to do next. Returns { text, why }, where `why` is the trial it rests on, if any. `span` is what a
+// final grade covers.
+export function nextStep(result, has = ALL, span = "semester") {
   const codes = new Set(result.reasons.map((r) => r.code));
   // Two or three days missed are no reason to start with attendance when there are grades to talk about.
   const absentOften = result.reasons.some((r) => r.code === "missed_days" && r.strength === "strong");
+  const step = (text, why) => ({ text, why: TRIALS[why] ?? null });
   if (result.beyond) {
-    return `Plan more than a check-in. Meet with the student, family and teachers${absentOften ? ", starting with what gets in the way of coming to school" : ""}. Choose one adult to follow up every week, and agree on which classes can still be passed and how to make up the others.`;
+    return step(`Plan more than a check-in. Bring the student, the family and the teachers together${absentOften ? ", and start with what gets in the way of coming to school" : ""}. Choose one adult who follows up every week, and agree on which classes can still be passed and how to make up the others.`, "team");
   }
   if (codes.has("failing_courses")) {
     return absentOften
-      ? "Meet with the student and start with attendance. Ask what has been getting in the way of coming to school, then pick one class to catch up in first."
-      : "Ask the teacher what is behind the grade, such as missing work or test scores. Then agree on one thing the student can finish this week.";
+      ? step("Start with attendance. Ask the student what gets in the way of coming to school, and tell the family which days and classes were missed. Then pick one class to catch up in first.", "family")
+      : step("Ask the teachers which work is missing. Tell the student and the family this week, and agree on what to hand in first.", "family");
   }
   if (codes.has("close_to_failing") && !absentOften) {
-    return "Ask the teacher what would move the grade up, and check in with the student before the next grades are posted.";
+    return step("Ask the teacher what would move the grade up, and tell the student and the family before the next grades are posted.", "family");
   }
   if (codes.has("missed_days")) {
-    return "Ask the student what has been getting in the way of coming to school, and whether family should be part of the conversation.";
+    return step("Ask the student what gets in the way of coming to school, and tell the family how many days were missed.", "absences");
   }
-  if (result.reasons.length) return "Look through the records below and check in with the student.";
+  // Signs from before this semester only.
+  if (result.reasons.length) {
+    return step(`Ask what got in the way last ${span} and how it is going now. Agree with the student and the family on how they will hear about missing work.`, "family");
+  }
   if (result.level === "not_enough_data") {
     const missing = missingText(result, has);
-    return missing ? `Find out why there is no usable ${missing} for this student. New or transferring students are often missing from exports.`
-      : `There is too little to go on without ${has.grades ? "attendance" : "grades"}. Open newer records when you have them.`;
+    return step(missing ? `Find out why there is no usable ${missing} for this student. New or transferring students are often missing from exports.`
+      : `There is too little to go on without ${has.grades ? "attendance" : "grades"}. Open newer records when you have them.`);
   }
-  return "Nothing in these records calls for a check-in. You may know something they do not show.";
+  return step("Nothing in these records calls for a check-in. You may know something they do not show.");
 }

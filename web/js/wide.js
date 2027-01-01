@@ -6,7 +6,7 @@ import { periodOf } from "./schoolyear.js";
 
 const GRADE_WORDS = "current|grades?|marks?|percent|percentage|pct|scores?|avg|average|letter";
 // Numbers and codes about a student that are not the grade of a class.
-const NOT_A_CLASS = /\b(rank|credits?|hours|days|percentile|room|homeroom|number|no|id|count|points|minutes|date|year|status|code|level|zip|phone|bus|locker|tardies|tardy|absences?|absent|referrals|age|gender|sex|race|ethnicity|lunch|meals?|frl|gpa|attendance|visits|house|team|track|cohort)$/;
+const NOT_A_CLASS = /\b(rank|(?<!\d )credits?|hours|days|percentile|room|homeroom|number|no|id|count|points|minutes|date|(?<!\d(st|nd|rd|th) )year|status|code|level|zip|phone|bus|locker|tardies|tardy|absences?|absent|referrals|age|(?<!of )gender|sex|race|ethnicity|lunch|meals?|frl|gpa|attendance|visits|house|team|track|cohort)$/;
 const TOTAL = /^(overall|total|cumulative|cum|weighted|unweighted|term|year|semester|quarter|final)?$/;
 
 const without = (words, text) => text.replace(new RegExp(`\\b(${words})\\b`, "g"), " ").replace(/\s+/g, " ").trim();

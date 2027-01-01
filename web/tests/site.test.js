@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { checkText, missingText, neededToPass, nextStep, reasonText } from "../js/advice.js";
+import { familyMessage } from "../js/family.js";
 import { backtest, backtestText, verdict } from "../js/backtest.js";
 import { guessMapping, mappingProblems, readTable, usePeriods } from "../js/columns.js";
 import { decode, parseCsv } from "../js/csv.js";
@@ -313,7 +314,7 @@ test("scoring: files become levels, plain reasons and a next step", () => {
   assert.deepEqual(results[0].reasons.map((r) => reasonText(r)).sort(), ["Failing 1 of 1 class: Art (40%)", "Missed 12 of 60 school days (20%)"]);
   assert.equal(missingText(results[2]), "");
   assert.equal(missingText(results[3]), "attendance");
-  assert.ok(results.every((x) => nextStep(x).length > 20));
+  assert.ok(results.every((x) => nextStep(x).text.length > 20));
 });
 
 test("scoring: every reason the rule set can give has its own wording", () => {
@@ -379,29 +380,59 @@ test("week: missing school is its own list", () => {
   assert.deepEqual(ids(byAttendance), ["2", "3"]);
 });
 
-test("scoring: the next step fits how far behind a student is, and how much school they miss", () => {
+test("scoring: the next step fits how far behind a student is, how much school they miss, and a trial", () => {
   const step = (marks, absent) => {
     const rows = marks.map((mark, i) => `1,Class ${i},${mark},${absent},60`).join("\n");
     const [result] = score(read(`ID,Course,Score,Days Absent,Days Enrolled\n${rows}`)).results;
     return [result.beyond, nextStep(result)];
   };
   const school = /coming to school/;
-  for (const [marks, absent, beyond, wording, attendance] of [
-    [[25, 30], 0, true, /^Plan more than a check-in/, false],
-    [[25, 30], 20, true, /^Plan more than a check-in/, true],
-    [[55, 85], 0, false, /^Ask the teacher what is behind/, false],
-    [[55, 85], 3, false, /^Ask the teacher what is behind/, false], // 5% missed is no reason to start there
-    [[55, 85], 20, false, /^Meet with the student and start with attendance/, true],
-    [[61, 85], 3, false, /^Ask the teacher what would move/, false],
-    [[61, 85], 20, false, /^Ask the student/, true],
-    [[90, 85], 3, false, /^Ask the student/, true],
-    [[90, 85], 0, false, /^Nothing in these records/, false],
+  const [team, family, days] = [/^In a trial at 11 high schools/, /^In a trial at 22 schools/, /^In a trial with 28,080 students/];
+  for (const [marks, absent, beyond, wording, attendance, trial] of [
+    [[25, 30], 0, true, /^Plan more than a check-in/, false, team],
+    [[25, 30], 20, true, /^Plan more than a check-in/, true, team],
+    [[55, 85], 0, false, /^Ask the teachers which work is missing/, false, family],
+    [[55, 85], 3, false, /^Ask the teachers which work is missing/, false, family], // 5% missed is no reason to start there
+    [[55, 85], 20, false, /^Start with attendance/, true, family],
+    [[61, 85], 3, false, /^Ask the teacher what would move/, false, family],
+    [[61, 85], 20, false, /^Ask the student/, true, days],
+    [[90, 85], 3, false, /^Ask the student/, true, days],
+    [[90, 85], 0, false, /^Nothing in these records/, false, null],
   ]) {
-    const [far, text] = step(marks, absent);
+    const [far, { text, why }] = step(marks, absent);
     assert.equal(far, beyond);
     assert.match(text, wording);
     assert.equal(school.test(text), attendance, text);
+    assert.ok(trial ? trial.test(why) : why === null, text);
   }
+  // On the first days there is only what was known from before.
+  const [early] = score(read("ID,Course,Score,Grade Last Semester\n1,Art,,40\n1,Math,,85\n2,Art,,80")).results;
+  assert.match(nextStep(early, { grades: false, attendance: false }, "school year").text, /^Ask what got in the way last school year/);
+});
+
+test("a message for the family has what the records show, in English and Spanish", () => {
+  const write = (rows, more) => {
+    const roster = read(`ID,Name,Course,Score,Days Absent,Days Enrolled\n${rows}`);
+    const { results } = score(roster);
+    return familyMessage({ student: roster.students[0], result: results[0], recordsDate: "2026-12-01", ...more });
+  };
+  const rows = '1,"Lee, Ann",Art,55,8,60\n1,"Lee, Ann",Math,62,8,60\n1,"Lee, Ann",Band,95,8,60';
+  assert.deepEqual(write(rows).split("\n\n").slice(1, 3), [
+    "I am writing about Ann Lee. This is what our records show as of December 1, 2026.",
+    "School days missed this semester: 8 of 60\nNot passing at this time: Art (55%)\nClose to not passing: Math (62%)",
+  ]);
+  assert.deepEqual(write(rows, { language: "es", span: "school year" }).split("\n\n").slice(1, 3), [
+    "Le escribo sobre Ann Lee. Esto es lo que muestran nuestros registros hasta el 1 de diciembre de 2026.",
+    "Días de clases perdidos este año escolar: 8 de 60\nMaterias que no está aprobando en este momento: Art (55%)\nMaterias que está cerca de no aprobar: Math (62%)",
+  ]);
+  const asks = (rows) => write(rows)?.split("\n\n").at(-2);
+  assert.match(asks(rows), /^There is still time/);
+  assert.match(asks("1,Ann,Art,20,0,60\n1,Ann,Math,25,0,60"), /^I would like to meet with you/);
+  assert.match(asks("1,Ann,Art,90,20,60"), /^Please let me know if something makes it hard to come to school/);
+  // Nothing to write about, a name that is only an ID, and a zero that is probably a mistake.
+  assert.equal(write("1,Ann,Art,90,0,60"), null);
+  assert.match(write("1,,Art,55,0,60\n1,,Math,85,0,60"), /I am writing about your student\./);
+  assert.equal(write("1,Ann,Art,0,0,60\n1,Ann,Math,85,0,60\n1,Ann,Band,90,0,60\n1,Ann,Gym,90,0,60"), null);
 });
 
 test("scoring: missing grades are named", () => {
@@ -412,8 +443,8 @@ test("scoring: missing grades are named", () => {
   // What nobody has is said once above the list, not for every student.
   const early = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,,0,2\n1,Math,,0,2\n2,Art,,,"));
   assert.deepEqual(early.results.map((x) => missingText(x, { grades: false, attendance: true })), ["", "attendance"]);
-  assert.match(nextStep(early.results[0], { grades: false, attendance: true }), /^There is too little to go on without grades/);
-  assert.match(nextStep(early.results[1], { grades: false, attendance: true }), /^Find out why there is no usable attendance/);
+  assert.match(nextStep(early.results[0], { grades: false, attendance: true }).text, /^There is too little to go on without grades/);
+  assert.match(nextStep(early.results[1], { grades: false, attendance: true }).text, /^Find out why there is no usable attendance/);
 });
 
 test("scoring: school days typed by the counselor fill in when the file has none", () => {

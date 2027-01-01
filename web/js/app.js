@@ -8,6 +8,7 @@ import { EARLIER, FIELDS, failCodesIn, gradesWholeYear, hasData, hasSemesters, m
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
 import { addFinals, finalsOf, helpedIn, lookBack, termsIn } from "./ended.js";
+import { LANGUAGES, familyMessage } from "./family.js";
 import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, semestersIn, setOf, suits, withSemester } from "./learning.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, usualTermDays, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
@@ -861,7 +862,7 @@ function checkPage() {
 
 const trialNotice = () =>
   state.scorer.status !== "active" &&
-  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, and for the first day of a semester on transcripts from US high schools. They have not been tested at a US school once there are grades, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, and for the first day of a semester on transcripts from US high schools. They have not been tested at a US school once there are grades, and some cutoffs are judgment calls. The next steps come from trials of other programs. Do not rely on this list for real students yet."));
 
 // Schools that grade by quarter start grades over partway through the semester. Taking a few days of
 // grades for the whole semester would put the wrong students first, so the counselor is told or asked.
@@ -1202,6 +1203,21 @@ function studentPage(index) {
     changed("Added.", index);
   };
 
+  const step = nextStep(result, state.roster.has, spanOf(settings));
+  const letterIn = (code) => familyMessage({ student, result, recordsDate: settings.recordsDate, span: spanOf(settings), language: code });
+  const letter = letterIn("en");
+  const message = h("textarea", { rows: 14, value: letter ?? "", "aria-label": "Message for the family" });
+  const language = select({ onchange: () => (message.value = letterIn(language.value)) }, Object.entries(LANGUAGES));
+  const copyMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(message.value);
+      kind.value = "family";
+      say("Copied. Once it is sent, add it under Help given.");
+    } catch {
+      say("Your browser did not allow copying.");
+    }
+  };
+
   const ended = select({ required: true, onchange: () => (counts.hidden = ended.value !== "failed_any") }, [["", "Choose"], ...Object.entries(log.RESULTS)], outcome?.result ?? "");
   const failed = h("input", { type: "number", min: 1, max: 20, value: outcome?.coursesFailed ?? "" });
   const taken = h("input", { type: "number", min: 1, max: 20, value: outcome?.coursesTaken ?? "" });
@@ -1249,7 +1265,9 @@ function studentPage(index) {
     needed.length > 0 && h("ul", {}, needed.map((n) => h("li", {}, n))),
     needed.length > 0 && h("p", { className: "small soft" }, `A rough estimate. It assumes graded work is spread evenly over a ${spanOf(settings)} of about ${settings.termDays ?? usualTermDays(settings.wholeYear) ?? RULESET.settings.termDays} school days. A big final exam leaves more to gain than this says.`),
     h("h2", {}, "Suggested next step"),
-    h("p", { className: "step" }, nextStep(result, state.roster.has)),
+    h("p", { className: "step" }, step.text),
+    step.why && h("details", {}, h("summary", {}, "Why this step"), h("p", {}, step.why)),
+    letter && h("details", {}, h("summary", {}, "A message for the family"), h("div", { className: "fields" }, field("Language", language)), message, h("div", { className: "row" }, button("Copy", copyMessage)), h("p", { className: "small soft" }, "Read it before you send it, and send it the way your school allows. If the student is 18 or older, check your school's rules first.")),
     h("h2", {}, "Help given"),
     help.length ? h("ul", {}, help.map((x) => h("li", {}, `${niceDate(x.startedOn)}: ${log.HELP_KINDS[x.kind]}${x.status ? ` (${log.HELP_STATUS[x.status].toLowerCase()})` : ""}${x.note ? `. ${x.note}` : ""}`))) : h("p", { className: "soft" }, "Nothing recorded yet."),
     h("form", { onsubmit: addHelp }, h("div", { className: "fields" }, field("What", kind), statusField, field("Date", date), field("Note (optional)", note, "wide")), h("button", { type: "submit" }, "Add")),
