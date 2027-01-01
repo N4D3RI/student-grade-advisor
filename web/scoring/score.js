@@ -26,7 +26,7 @@ export function validateRuleset(ruleset) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   const { urgency: u } = ruleset.settings;
-  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
+  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "gradeLevel", "lastAbsence", "lastAbsenceMax", "failedEarlier", "failedEarlierMax", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
     if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
   for (const key of ["settle", "hardClassSteady", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
@@ -83,15 +83,28 @@ function applyRule(rule, facts, grade, day) {
 }
 
 /**
+ * Points to add to what a student's GPA and last marks say about this semester. Among
+ * students with the same grades behind them, those in higher grade levels fail less often.
+ * Those who missed more of last year, or had failed classes before last semester, fail more
+ * often. Whatever is not known changes nothing.
+ */
+function correctionOf({ gradeLevel, absent, failedEarlier }, u) {
+  const missed = Math.max(0, Math.min(absent ?? 0, u.lastAbsenceMax) - u.absenceFrom);
+  return u.gradeLevel * ((gradeLevel ?? 10.5) - 10.5) - u.lastAbsence * missed
+    - u.failedEarlier * Math.min(failedEarlier ?? 0, u.failedEarlierMax);
+}
+
+/**
  * Where each class is likely to end, and how far it can still move from there.
  *
  * Each mark is first moved to where it is likely to end. Early in a term a mark
  * rests on little work, so it is pulled toward the student's usual level: the
  * average of their other marks, last year's GPA or last semester's marks, and
- * the classes they failed last semester. For a class they also had last
- * semester, its own mark then counts for half. Absences take a little off,
- * gradually. All of this fades as the term runs out. What is left is compared
- * with how far marks still tend to move, which gives a chance of failing.
+ * the classes they failed last semester. correctionOf() corrects the part from
+ * before this semester. For a class they also had last semester, its own mark
+ * then counts for half. Absences take a little off, gradually. All of this fades
+ * as the term runs out. What is left is compared with how far marks still tend
+ * to move, which gives a chance of failing.
  *
  * A class with no mark yet is taken to stand at the usual level. There, last
  * year's GPA and last semester's marks count for half each, since the class
@@ -112,7 +125,11 @@ function outlook({ classes, remaining, facts, history, daysKnown }, u) {
   const before = mean([history.gpa, history.last].filter((level) => level !== null));
   if (classes.length === 0 || (average === null && before === null)) return null;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
-  const usualFrom = (past) => (average === null ? past : average + u.history * ((past ?? average) - average)) - u.failedClass * failed;
+  const more = correctionOf(history, u);
+  const usualFrom = (past) => {
+    const level = past === null ? average : past + more;
+    return (average === null ? level : average + u.history * (level - average)) - u.failedClass * failed;
+  };
   const [usual, withoutMark] = [usualFrom(history.gpa ?? history.last), usualFrom(before)];
   const rate = Math.max(facts.absence_rate.min, 0);
   // One day missed in the first week is a high rate, but says little yet.

@@ -8,9 +8,9 @@ It is plain JavaScript with no dependencies. It makes no network requests and
 stores nothing.
 
 **These rules are on trial.** The order of the list did well on past records
-from schools in China, Portugal and Brazil, and on the first day at three US
-colleges, but has not been tested at a US high school.
-`rules.js` gives the source of every cutoff and marks the guesses.
+from schools in China, Portugal and Brazil, and for the first day of a semester on
+transcripts from US high schools. It has not been tested at a US high school once
+there are marks. `rules.js` gives the source of every cutoff and marks the guesses.
 
 ```js
 import { scoreAll } from "./score.js";
@@ -21,14 +21,16 @@ const { scorer, target, rules, results } = scoreAll(students, context, RULESET);
 
 **student**: `{ studentId, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
 courses: [{ name, mark, earlier, confirmed }], prior: { gpa, attendanceRate,
-failedClasses, courses: [{ name, mark }] } }`. Rates run from 0 to 1.
+failedClasses, failedEarlier, courses: [{ name, mark }] } }`. Rates run from 0 to 1.
 `gradeLevel` is a whole number. A mark is a percent or a letter. `earlier` is
 for schools that start marks over every quarter or six weeks: a list of the
 class's marks from the grading periods of this semester that are over. `confirmed:
 true` says someone checked a very low mark and it is right. `prior` is last
 year's GPA (on a 4 point scale) and attendance, then last semester: the number
 of classes failed, and the marks. Without a number, the failing marks are
-counted. The marks of the whole roster also show which classes are hard to pass. Use `null` for anything unknown, never 0. Only `studentId` is required.
+counted. The marks of the whole roster also show which classes are hard to pass.
+`failedEarlier` counts the classes failed in all the semesters before the last one.
+Use `null` for anything unknown, never 0. Only `studentId` is required.
 Day counts are used before `attendanceRate`, and `schoolDaysElapsed` stands in
 for a missing `daysEnrolled`. List classes that have no mark yet, because they
 count too.
@@ -105,6 +107,11 @@ Urgency comes from the chance of failing at least one class.
    others. It counts for less as the semester goes on. Several such classes all
    rest on the same guess, so they don't add up like classes with a mark: four of
    them count for two, and nine for three.
+   The GPA and last semester's marks do not say everything about the time before.
+   With the same ones, ninth graders fail more often and seniors less, so they are
+   read 2 points higher for each grade level. They are read lower by 20 points times
+   the share of last year's days missed above 5%, and by 1 point for each class failed
+   before last semester. This too fades once there are marks.
 3. The result is compared with how far marks still tend to move in the time left.
    Three points above passing is precarious in week three and fairly safe in the
    last week. This gives a chance of failing each class.
@@ -127,6 +134,7 @@ failing the most classes first, then the lowest mark.
 
 | When | Real records | Ranked above, simple list | This list | List of 20%, simple list | This list |
 | --- | --- | --- | --- | --- | --- |
+| Before the first mark | US high schools | 84.4% | 86.5% | 67.6% | 71.8% |
 | Before the first mark | China | 87.3% | 89.2% | 87.8% | 89.4% |
 | Before the first mark | US colleges | 79.8% | 82.2% | 28.8% | 31.3% |
 | August 30 to October 16 | China | 87.7% | 91.3% | 79.8% | 85.1% |
@@ -138,7 +146,20 @@ failing the most classes first, then the lowest mark.
 
 "Ranked above" is how often a student who went on to fail a class was placed
 ahead of one who did not. "List of 20%" is the share of the first 20% of
-students who went on to fail one. China is 1,386 students at a high school in
+students who went on to fail one.
+
+The US high schools are transcripts from the National Longitudinal Survey of Youth
+1997: 2,868 students in grades 9 to 12 between 1993 and 2004, set aside while the
+settings were chosen, with 14,383 semesters or, where a school gives one grade a
+year, years. Each time 27% of them failed a class or got no credit for one. They have
+final grades only, so they can test the first day and nothing later, and as the
+schools are not named, all students of the same year stand in for one school. Much of
+the gain over a GPA is in the classes failed last semester: sorting by those first and
+then by GPA already ranks 85.6% correctly, with 70.8% on the list of 20%. Trained
+models that got everything in the transcripts did at most 0.6 points better than
+version 12 on students they had not seen.
+
+China is 1,386 students at a high school in
 Ningbo, set aside while the settings were chosen. The August to October row is
 1,120 of its seniors (387 to 733 for each passing mark), from both halves of the
 records. Results are averaged over passing marks of 60, 65, 70 and 75, to stand
@@ -174,30 +195,37 @@ was behind both, with 76.9%.
   marks were missing. Version 7 to 8 went from 93.7% to 94.3% after the first
   quarter in Brazil, and from 93.9% to 94.7% after the third. Before the first mark
   at the US colleges, version 9 to 10 went from 80.2% to 80.8%, and version 11 to
-  12 from 80.8% to 82.2%.
+  12 from 80.8% to 82.2%. At the US high schools, version 12 to 13 went from 86.2% to
+  86.5%, and ninth graders and seniors now stand much closer to where they should.
 * **Once there were marks, no group was left out.** Split by sex, town or country,
   boarding, home internet, mother's education and parents together or apart, no
   group in China or Portugal failed more often than its urgency suggested, beyond
   the margin of error of 1 to 3 points.
-* **Before the first mark, some groups are placed too low.** In the US records
-  21.3% of Black students failed a class, against 18.0% of all students with the
-  same urgency. For international students it was 14.2% against 11.2%. At the third
-  college, with a D or lower counted as failing, it was 27.0% against 19.7% and
-  14.3% against 13.5%. Hispanic and Asian students and men failed about 1 point more
-  often than their urgency suggested, and women 1 point less. Version 12 set out to
-  close these gaps, and only made them about a tenth smaller. A model trained on
-  everything in the records except race, sex and place left the one for Black
-  students just as large, so the reasons are not in earlier grades. A list by GPA
-  does no better: its gap is a little smaller for Black students and larger for
-  international ones. So use the list of the first days beside what teachers and
+* **Before the first mark, some groups are placed too low.** At the US high schools
+  40.3% of Black students failed a class, against 38.5% of all students with the same
+  urgency. For Hispanic students it was 36.2% against 33.2%, for students in bilingual
+  programs 34.3% against 29.4%, and for white students and most others 17.3% against
+  19.3%. In spring, when most classes have a mark from the fall, these gaps were a
+  little smaller, but not by more than chance would explain. At the US colleges it was
+  21.3% against 18.0% for Black students and 14.2% against 11.2% for international
+  students, and at the third college, with a D or lower counted as failing, 27.0%
+  against 19.7% and 14.3% against 13.5%. Male and female students were within a point
+  of where they should be. Versions 12 and 13 made the gaps only a little smaller.
+  Models trained on everything in the records except race, sex and place left most of
+  them, so the reasons are not in earlier grades. A list by GPA does no better: at the
+  high schools its gap is 2.2 points for Black students and 4.3 for Hispanic ones, where
+  this list has 1.8 and 3.0. So use the list of the first days beside what teachers and
   counselors already know. These traits were used only for these checks.
 
 What this does not show:
 
-* None of these are US high schools. Whether the gaps between groups above last
-  once there are marks is not known, and nothing here says anything about income.
-* Only the Brazilian records had attendance. Once grades were known, absences
-  added little there, and counting them for more did not improve the list.
+* How the list does at a US high school once there are marks. Whether the gaps
+  between groups above last until then is not known either, and nothing here says
+  anything about income. The US transcripts are also more than 20 years old.
+* Only the Brazilian records had attendance during the semester. Once grades were
+  known, absences added little there, and counting them for more did not improve the
+  list. Last year's attendance was known for less than half of the US high school
+  records.
 * Rio's city hall replaced the IDs and slightly changed the numbers before it
   published them for a data science challenge. They still hang together like real
   grades, but its schools can hardly be told apart, so that part may be mixed up.
@@ -207,12 +235,20 @@ What this does not show:
 * About 2% of the students who failed a class had no sign at midterm, so no list
   would have had them.
 
+The US transcripts are public: Bureau of Labor Statistics, U.S. Department of Labor.
+[National Longitudinal Survey of Youth 1997 cohort](https://www.nlsinfo.org/content/cohorts/nlsy97),
+1997-2023 (rounds 1-21). Produced and distributed by the Center for Human Resource
+Research (CHRR), The Ohio State University. Columbus, OH: 2026. What grade level and
+last year's absences are worth was also checked on the [yearly
+results](https://datosabiertos.mineduc.cl/rendimiento-por-estudiante-2/) of every
+secondary student in Chile, published by the Ministry of Education there. Added to last
+year's average, the two ranked 88.8% of a school's students correctly instead of 87.5%.
 The Portuguese records are the [UCI student performance
 data](https://archive.ics.uci.edu/dataset/320/student+performance). The Chinese
 ones were published for a [data visualization
 contest](https://github.com/yxq903/SHUZHI-DataVisualization), and the Brazilian
 ones for a [hiring
-challenge](https://github.com/prefeitura-rio/desafio-cientista-dados-peqc). The US
+challenge](https://github.com/prefeitura-rio/desafio-cientista-dados-peqc). The college
 ones are [midfielddata](https://github.com/MIDFIELDR/midfielddata), which its
 authors publish for practice and not for research, so they say nothing here about
 colleges or their students. No records are kept in this repository.

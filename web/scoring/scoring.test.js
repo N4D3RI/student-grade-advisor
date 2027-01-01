@@ -173,7 +173,7 @@ test("the same mark is more urgent with less time to fix it, and close calls les
 });
 
 test("a worse record never lowers urgency", () => {
-  const score = (over) => one({ courses: [course(66), course(74)], ...over }, CONTEXT, RULESET).score;
+  const score = (over) => one({ courses: [course(66), course(74)], gradeLevel: null, ...over }, CONTEXT, RULESET).score;
   let last = 0;
   for (let mark = 100; mark >= 0; mark -= 5) {
     const now = score({ courses: [course(mark), course(74)] });
@@ -189,6 +189,10 @@ test("a worse record never lowers urgency", () => {
   assert.ok(score({ prior: { failedClasses: 1 } }) > score({ prior: { failedClasses: 0 } }));
   assert.equal(score({ prior: null }), score({ prior: { failedClasses: 0 } }), "unknown adds nothing");
   assert.ok(score({ prior: { gpa: 1.5 } }) > score({ prior: { gpa: 1.6 } }));
+  const past = (more) => score({ prior: { gpa: 3, ...more } });
+  assert.ok(past({ failedEarlier: 1 }) > past({ failedEarlier: 0 }));
+  assert.ok(past({ attendanceRate: 0.8 }) > past({ attendanceRate: 0.9 }));
+  for (const same of [{ failedEarlier: 0 }, { attendanceRate: 0.95 }, { attendanceRate: null }]) assert.equal(past(same), past({}), "unknown adds nothing");
   assert.equal(score({ prior: null }), score({ prior: { gpa: 1.5 } }), "70 on average, and a GPA of 1.5, say the same");
 });
 
@@ -205,13 +209,18 @@ test("a worse record never lowers urgency, for any mix of marks, day, absences a
     // In half of them marks started over, and for some classes the marks before that are known.
     const earlier = marks.map(() => (random(2) ? 20 + random(81) : null));
     const periodDays = random(2) ? 1 + random(day) : null;
-    const record = { marks, earlier, last, absent: random(day), gpa: random(2) ? random(40) / 10 : null, failedClasses: random(2) ? random(4) : null };
+    const record = {
+      marks, earlier, last, absent: random(day), gpa: random(2) ? random(40) / 10 : null, failedClasses: random(2) ? random(4) : null,
+      attendanceRate: random(2) ? random(101) / 100 : null, failedEarlier: random(2) ? random(8) : null,
+    };
+    const gradeLevel = [null, 9, 10, 11, 12][random(5)];
     const named = (list) => list.map((mark, k) => course(mark, `Class ${k}`));
     // Some others on the roster, who may have failed the same classes last semester.
     const others = Array.from({ length: random(6) }, (_, k) => student({ studentId: `other ${k}`, prior: { courses: named(marks.map(() => 30 + random(71))) } }));
-    const score = ({ marks, earlier, last, absent, gpa, failedClasses }) => scoreAll([student({
+    const score = ({ marks, earlier, last, absent, gpa, failedClasses, attendanceRate, failedEarlier }) => scoreAll([student({
+      gradeLevel,
       courses: named(marks).map((c, k) => (periodDays && earlier[k] !== null ? { ...c, earlier: [earlier[k]] } : c)),
-      daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses, courses: named(last) },
+      daysAbsent: absent, daysEnrolled: day, prior: { gpa, failedClasses, attendanceRate, failedEarlier, courses: named(last) },
     }), ...others], { ...CONTEXT, schoolDaysElapsed: day, periodDays }, RULESET).results[0].score;
     const before = score(record);
     const which = random(marks.length);
@@ -219,13 +228,14 @@ test("a worse record never lowers urgency, for any mix of marks, day, absences a
     for (const worse of [
       { marks: lower(marks, 20) }, { earlier: lower(earlier, 20) }, { last: lower(last, 0) }, { absent: record.absent + 1 },
       record.gpa !== null && { gpa: Math.max(0, record.gpa - 0.5) }, record.failedClasses !== null && { failedClasses: record.failedClasses + 1 },
+      record.attendanceRate !== null && { attendanceRate: Math.max(0, record.attendanceRate - 0.1) }, record.failedEarlier !== null && { failedEarlier: record.failedEarlier + 1 },
     ]) assert.ok(score({ ...record, ...worse }) >= before, JSON.stringify([record, day, periodDays, worse]));
   }
 });
 
 test("urgency matches a hand count", () => {
   const at = (courses, over = {}, day = 45) =>
-    one({ courses, daysEnrolled: day, prior: null, ...over }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
+    one({ courses, daysEnrolled: day, prior: null, gradeLevel: null, ...over }, { ...CONTEXT, schoolDaysElapsed: day }, RULESET).score;
   const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-4, `${value} is not ${expected}`);
   // At the passing mark the chance of failing is half of 98%.
   near(at([course(60)]), -Math.log(1 - 0.49));
@@ -257,6 +267,17 @@ test("urgency matches a hand count", () => {
   for (const [n, counted] of [[1, 1], [2, Math.SQRT2], [4, 2], [9, 3]]) near(blank(n), -counted * 0.1875 * Math.log(1 - chance(15)));
   // Three marks of 75 leave the usual level where it was, and each of them counts in full.
   near(blank(4, course(75), course(75), course(75)), -(3 + 2 * 0.1875) * Math.log(1 - chance(15)));
+  // What the past says moves by 2 points for each grade level from the middle of 9 to 12,
+  const past = (over, more) => at([course(null)], { ...over, prior: { gpa: 2, ...more } });
+  for (const [gradeLevel, points] of [[9, -3], [10, -1], [11, 1], [12, 3], [8, 0], [null, 0]]) near(past({ gradeLevel }), -0.1875 * Math.log(1 - chance(15 + points)));
+  // by 20 times last year's absences above 5%, counted up to 40%,
+  for (const [attendanceRate, points] of [[1, 0], [0.95, 0], [0.85, 2], [0.6, 7], [0, 7]]) near(past({}, { attendanceRate }), -0.1875 * Math.log(1 - chance(15 - points)));
+  // and by 1 for each class failed before last semester, at most 4. Together they add up.
+  for (const [failedEarlier, points] of [[0, 0], [3, 3], [4, 4], [9, 4]]) near(past({}, { failedEarlier }), -0.1875 * Math.log(1 - chance(15 - points)));
+  near(past({ gradeLevel: 9 }, { attendanceRate: 0.85, failedEarlier: 3 }), -0.1875 * Math.log(1 - chance(15 - 3 - 2 - 3)));
+  // Once there are marks they count for as little as the past does, and without a past for nothing.
+  near(at([course(60)], { gradeLevel: 9, prior: { gpa: 3, failedEarlier: 2 } }), -Math.log(1 - chance(0.1875 * 0.4 * (25 - 3 - 2))));
+  near(at([course(60)], { gradeLevel: 9, prior: { failedEarlier: 2 } }), -Math.log(1 - 0.49));
 });
 
 test("a class that many failed last semester is taken to be harder, until there is a mark", () => {
@@ -265,7 +286,7 @@ test("a class that many failed last semester is taken to be harder, until there 
     studentId: `other ${k}`, prior: { courses: [k < 20 ? course(k < 15 ? 50 : 75, "Biology A") : course(k < 21 ? 50 : 75, "Art"), course(k % 10 === 0 ? 50 : 75, "English 9")] },
   }));
   const score = (courses, prior = { gpa: 2 }, roster = others) =>
-    scoreAll([student({ courses, prior }), ...roster], { ...CONTEXT, schoolDaysElapsed: 0 }, RULESET).results[0].score;
+    scoreAll([student({ courses, prior, gradeLevel: null }), ...roster], { ...CONTEXT, schoolDaysElapsed: 0 }, RULESET).results[0].score;
   // On the first day a mark can still move 12 points. 15 failed where 20 * 20 / 80 = 5 would have been usual.
   const chance = (expected) => 0.98 / (1 + Math.exp((1.7 * expected) / 12));
   const hard = score([course(null, "Biology B")]);

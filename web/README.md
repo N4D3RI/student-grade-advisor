@@ -32,8 +32,8 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 * Totals of days absent should cover this semester only. If they cover far more days than the semester has had so far, the share of days missed is still used, and the counselor is told.
 * How far into the semester it is comes from the days enrolled, from the counselor, or from the number of different days in a list of absences. Without any of those it is worked out from the dates, assuming a start in late August or late January.
 * Some schools start grades over every quarter or six weeks. When newer records show it, the site says so, and grades from before the restart keep counting toward the semester. The counselor can undo that or enter the day. With a column for each quarter or for the semester, nothing has to be noticed.
-* GPA before this semester (on a 4 point scale), last semester's class grades, and the number of classes failed last semester, if a file has them. They are optional and help most early in the semester. Last semester's grades can be a column next to this semester's or a file of their own, with that column chosen as "Grade last semester".
-* When the work file has records from the end of last term, those grades and results are used for whatever the files leave out.
+* GPA before this semester (on a 4 point scale), last semester's class grades, the number of classes failed last semester, and last year's attendance (a percentage or the days absent), if a file has them. They are optional and help most early in the semester. On the first day they can be all a file has. Last semester's grades can be a column next to this semester's or a file of their own, with that column chosen as "Grade last semester".
+* When the work file has records from the end of last term, its grades, results and attendance are used for whatever the files leave out. Results from the terms before it say how many classes a student failed earlier.
 * Registers with a column for each date, 4 point scales and PDF files are not read.
 
 ## Privacy
@@ -77,7 +77,7 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 
 "Test a past semester" on the first page takes grades from partway through a semester (with attendance and GPA if there are any) and the final grades. One export with every quarter and semester grade of a past year does for both: it tests the last semester, or the one the date falls in. It sorts students by how likely they were to fail from the first set only, then counts how many of those at the top went on to fail a class. Beside it is the list a counselor could make without this tool: students failing the most classes first, then the lowest grade, going by the average so far where a file has earlier grading periods. The page says one list did better only when the difference is larger than chance would explain.
 
-No student from these files is saved or sent. "Copy totals" gives counts with no names or IDs, leaves out groups under 10 students, and is not offered for fewer than 30. They also say how many students at the top of each list missed passing by 5 points or less, and how many of those marked as needing more than a check-in did fail. Those totals are what this project lacks most, because the scoring has not been tested on a US school. `js/backtest.js` does the counting.
+No student from these files is saved or sent. "Copy totals" gives counts with no names or IDs, leaves out groups under 10 students, and is not offered for fewer than 30. They also say how many students at the top of each list missed passing by 5 points or less, and how many of those marked as needing more than a check-in did fail. Those totals are what this project lacks most, because the scoring has not been tested at a US school once there are grades. `js/backtest.js` does the counting.
 
 ## Learning from the school's own semesters
 

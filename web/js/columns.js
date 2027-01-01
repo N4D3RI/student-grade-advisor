@@ -24,6 +24,8 @@ export const FIELDS = [
   { key: "grade", label: "Class grade", names: ["current grade", "course grade", "class grade", "percent", "percentage", "average", "mark", "score", "current score", "current percent", "current mark", "posted grade", "in progress grade", "final grade", "final score", "final percent", "current average", "grade percent", "letter grade", "course average", "class average", "quarter grade", "semester grade", "semester average", "progress grade", "midterm grade", "numeric grade"], like: /\b(current|running|overall|progress|posted|class|course|calculated)\b.*\b(grade|percent|pct|score|average|avg|mark)\b/ },
   { key: "period", label: "Grading period", names: ["grading period", "marking period", "reporting period", "store code", "storecode", "term code", "term", "term name", "grading task", "task name", "semester", "quarter", "trimester", "cycle", "final grade name"] },
   ...EARLIER.map((key, i) => ({ key, label: i ? "Another earlier grading period" : "Earlier grading period", names: [] })),
+  // Before the two about this year, whose patterns would take these names too.
+  { key: "lastAttendance", label: "Attendance last year", names: ["attendance last year", "last year attendance", "last year s attendance", "prior year attendance", "previous year attendance", "days absent last year", "absences last year", "last year absences", "prior year absences"], like: /\b(last|prior|previous|prev) (school )?(year|yr)\b.*\b(attendance|attended|present|ada|abs(ent|ences?)?)\b|\b(attendance|attended|present|ada|abs(ent|ences?)?)\b.*\b(last|prior|previous|prev) (school )?(year|yr)\b/ },
   { key: "daysAbsent", label: "Days absent", names: ["days absent", "absent days", "absence days", "total days absent", "total absences", "absences", "absent", "days abs", "abs"], like: /\b(days?|total|ytd|full|number|sum|count)\b.*\babs(ent|ences?)?\b|\babs(ent|ences?)?\b.*\b(days?|total|ytd|count)\b/ },
   { key: "daysEnrolled", label: "School days so far", names: ["days enrolled", "days enroled", "enrolled days", "membership days", "days in membership", "days of membership", "days membership", "membership", "school days", "days possible", "possible days", "days scheduled", "total days"], like: /\bdays?\b.*\b(enrolled|membership|possible|scheduled)\b|\b(enrolled|membership|possible|scheduled)\b.*\bdays?\b/ },
   { key: "attendanceRate", label: "Attendance percent", names: ["attendance rate", "attendance percent", "attendance percentage", "percent present", "percent attendance", "percent attended", "ada", "ada percent", "attendance"], like: /\b(attendance|present|attended|ada)\b.*\b(rate|percent|percentage|pct)\b|\b(rate|percent|percentage|pct)\b.*\b(attendance|present|attended)\b/ },
@@ -267,7 +269,7 @@ export function mappingProblems(tables, settings) {
     }
     if (t.wide && !t.wide.columns.length) {
       problems.push(`${t.name}: tick the columns that have the grades of a class.`);
-    } else if (!["grade", "earlierGrade", "daysAbsent", "attendanceRate", "absenceDate", "gpa", "lastGrade", "failedClasses"].some((key) => has(t, key))) {
+    } else if (!["grade", "earlierGrade", "daysAbsent", "attendanceRate", "absenceDate", "gpa", "lastGrade", "failedClasses", "lastAttendance"].some((key) => has(t, key))) {
       problems.push(`${t.name}: choose a class grade or an attendance column.`);
     }
     if (needsSchoolDays([t]) && t.mapping.attendanceRate < 0 && !(settings.schoolDays > 0)) {

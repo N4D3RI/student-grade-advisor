@@ -1,8 +1,9 @@
 // The first rule set: will this student fail any class this semester?
 //
 // Status is "trial". The order of the list has been tested on past records from
-// schools in China, Portugal and Brazil (see README.md), but nothing here has been
-// tested on a US school. Most of the evidence for the rules is about ninth
+// schools in China, Portugal and Brazil, and for the first day of a semester on
+// transcripts from US high schools (see README.md). Nothing here has been tested at a
+// US school once there are marks. Most of the evidence for the rules is about ninth
 // graders in large US districts before the pandemic, and no study was found
 // that tested early-term cutoffs in grades 10 to 12. basis.kind is "guess"
 // wherever a number is a judgement.
@@ -17,7 +18,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "12",
+  version: "13",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -82,6 +83,20 @@ export const RULESET = {
       sameClass: 0.5,
       failedClass: 5, // off the usual level for each class failed last semester
       failedClassMax: 2, // and no more than this many are counted
+      // Three things that move the level from GPA and last semester's marks, set on
+      // half of the US high school transcripts described in README.md and checked on
+      // the other half. One grade level, up or down from the middle of 9 to 12, was
+      // worth 1.9 points there and 2.0 in Chile, where the same students were followed
+      // for three years.
+      gradeLevel: 2,
+      // Off it if all of last year was missed. Measured: 19 to 30 in the US. In Chile
+      // 10 to 25 gave the best order. absenceFrom below applies here too.
+      lastAbsence: 20,
+      lastAbsenceMax: 0.4, // no more than this share counts
+      // Off it for each class failed before last semester. Measured: 0.8 to 1.2 at US
+      // schools with semesters, close to 0 at those with one grade a year.
+      failedEarlier: 1,
+      failedEarlierMax: 4, // and no more than this many are counted
       // Classes without a mark count for their number to this power: four for two,
       // nine for three. In the US college records, students with 3 to 8 classes
       // who were equally likely to fail each one failed something equally often,

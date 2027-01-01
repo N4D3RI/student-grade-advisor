@@ -3,12 +3,12 @@
 
 import { semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { NOT_GRADED, NO_GRADE } from "./cells.js";
+import { NOT_GRADED, NO_GRADE, plain } from "./cells.js";
 import { EARLIER, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
 import { periodDays } from "./periods.js";
-import { guessSchoolDays, weekdaysAfter } from "./schoolyear.js";
+import { guessSchoolDays, termLength, weekdaysAfter } from "./schoolyear.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
 
@@ -91,6 +91,9 @@ export function buildRoster(tables, given) {
     const gpaScale = highest("gpa") <= 5;
     if (!gpaScale) issues.push(`${table.name}: the GPA column goes above 5, so it was left out. This version reads a 4 point scale.`);
 
+    // Last year's attendance can be a percent, a share or the days missed.
+    const lastYear = plain(table.headers[m.lastAttendance] ?? "").match(/\babs/) ? "days" : highest("lastAttendance") <= 1 ? "share" : "percent";
+
     for (const row of rows) {
       const shownId = shownIdIn(row);
       const id = readId(shownId);
@@ -125,6 +128,7 @@ export function buildRoster(tables, given) {
       if (use === "year") wholeYear.push([row, s]);
       if (["now", "year", "none"].includes(use)) readAttendance(row, s, get, report, rateScale, absences);
       for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
+      readLastAttendance(row, s, get, report, lastYear);
     }
     // A class that is only graded for the whole year has no other row.
     for (const [row, s] of wholeYear) if (!s.courses.some((c) => c.name === courseName(row, get))) readGrade(row, s, get, report);
@@ -255,6 +259,15 @@ export function buildRoster(tables, given) {
     else s.prior[key] = value;
   }
 
+  function readLastAttendance(row, s, get, report, unit) {
+    const text = get(row, "lastAttendance");
+    if (NO_GRADE.has(text.toUpperCase())) return;
+    const value = number(text);
+    const rate = value === null ? null : unit === "days" ? 1 - value / termLength(true) : unit === "share" ? value : value / 100;
+    if (rate === null || rate < 0 || rate > 1) report(row, `attendance last year "${text}" could not be read.`);
+    else s.prior.attendanceRate ??= Number(rate.toFixed(4));
+  }
+
   // One figure for each student. Days missed that differ from class to class are averaged, and
   // give way to a file with one figure for the whole day.
   function useAttendance({ name }, absences) {
@@ -288,10 +301,13 @@ export function buildRoster(tables, given) {
     for (const c of s.courses) if (c.earlier) c.earlier = c.earlier.filter((mark) => mark !== undefined);
   }
   if (!list.length) throw new FileProblem("No students were found in these files.");
-  if (!has.grades && !has.attendance) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
+  // On the first day there may be nothing yet but what is known from before.
+  const before = ({ prior }) => prior.gpa !== null || prior.attendanceRate !== null || prior.failedClasses !== null || prior.courses.length > 0;
+  if (!has.grades && !has.attendance && !list.some(before)) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
   for (const s of list) s.name ||= `Student ${s.studentId}`;
   blankUngraded(list, issues);
-  const schoolDays = daysIntoTerm(list, settings, issues);
+  // With nothing from this semester yet, it has only just begun, whatever the date suggests.
+  const schoolDays = has.grades || has.attendance ? daysIntoTerm(list, settings, issues) : settings.schoolDays || 1;
   leaveOutUngraded(list, { ...settings, schoolDays }, tables.some((t) => t.periods), issues);
   const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
   return { students: list, issues: [...new Set(issues)], has, settings: { ...settings, schoolDays, termDays } };

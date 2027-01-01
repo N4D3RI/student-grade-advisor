@@ -275,6 +275,8 @@ export function studentFacts(student, context, settings) {
   const gpa = readNumber(prior.gpa, "prior.gpa", 0, 5, missing);
   const priorRate = readNumber(prior.attendanceRate, "prior.attendanceRate", 0, 1, missing);
   const failedClasses = readNumber(prior.failedClasses, "prior.failedClasses", 0, 20, missing);
+  // Few schools have this one at hand, so it is not reported as missing.
+  const failedEarlier = readNumber(prior.failedEarlier, "prior.failedEarlier", 0, 80, []);
   const lastTerm = readLastTerm(prior.courses, context.passingPercent);
   // A number that was given wins over counting last semester's failing marks.
   const failedBefore = failedClasses !== null || lastTerm.average === null
@@ -324,10 +326,14 @@ export function studentFacts(student, context, settings) {
       margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name),
       past: pastOf(course.name), gone: restsOn(course),
     })),
-    // What is usual for the student from before this semester, as points above passing. null where it is not known.
+    // What is usual for the student from before this semester, as points above passing, and
+    // what else says how this one tends to go. null where it is not known.
     history: {
       gpa: gpa === null ? null : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
       last: lastTerm.average,
+      gradeLevel: [9, 10, 11, 12].includes(student.gradeLevel) ? student.gradeLevel : null,
+      absent: priorRate === null ? null : 1 - priorRate, // the share of last year's days that were missed
+      failedEarlier, // classes failed before last semester
     },
     // Share of the term still to come.
     remaining: 1 - gone,
