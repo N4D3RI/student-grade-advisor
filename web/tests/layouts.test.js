@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { mappingProblems, readTable, readTables, usePeriods } from "../js/columns.js";
+import { gpaText, reasonText } from "../js/advice.js";
+import { failCodesIn, mappingProblems, readTable, readTables, usePeriods } from "../js/columns.js";
 import { codesIn, countDays, dateReader, guessStart, newestDate, schoolDaysIn } from "../js/days.js";
 import { absenceRate, buildRoster } from "../js/roster.js";
 import { useClassColumns } from "../js/wide.js";
+import { RULESET } from "../scoring/rules.js";
+import { scoreAll } from "../scoring/score.js";
 
 const SETTINGS = { term: "Fall", termStarts: "", termEnds: "", recordsDate: "2026-11-06", passingMark: 60, schoolDays: null };
 const read = (csvs, more = {}) => {
@@ -176,4 +179,43 @@ test("made-up schools in random layouts are read right, every student and class"
       assert.ok(Math.abs(absenceRate(got, roster.settings.schoolDays) - x.absent / 30) < 0.02, `${what}, ${absenceRate(got, roster.settings.schoolDays)} for ${x.absent} of 30`);
     }
   }
+});
+
+test("grade codes: some mean a failed class, and the counselor can say otherwise", () => {
+  const text = "ID,Course,Grade\n1,Algebra,NP\n1,Art,wf\n2,Algebra,NM\n2,Art,WP\n2,PE,S\n3,Algebra,MO\n3,Art,NC\n3,PE,71\n4,Algebra,F\n4,Art,B+";
+  const table = readTable("a.csv", text);
+  assert.deepEqual(failCodesIn(table), [{ code: "NP", rows: 1, fails: true }, { code: "WF", rows: 1, fails: true }, { code: "MO", rows: 1, fails: false }, { code: "NC", rows: 1, fails: true }]);
+  const usual = read(text);
+  assert.deepEqual(marks(usual), [{ Algebra: "F", Art: "F" }, { Algebra: null }, { Algebra: null, Art: "F", PE: 71 }, { Algebra: "F", Art: "B+" }]);
+  assert.deepEqual(usual.issues, ["f0.csv: NP, WF, NC were read as failing, in 3 grades.", 'f0.csv, line 7: class grade "MO" could not be read.']);
+  const chosen = read(text, { failCodes: { NP: true, WF: true, NC: false, MO: true } });
+  assert.deepEqual(marks(chosen)[2], { Algebra: "F", Art: null, PE: 71 });
+  assert.deepEqual(chosen.issues, ["f0.csv: NP, WF, MO were read as failing, in 3 grades."], "what the counselor decided is no surprise");
+  // Beside a percent that nobody entered, in a column for each class, and for last semester.
+  assert.deepEqual(marks(read("ID,Course,Percent,Grade\n1,Art,0,NP\n1,PE,0,P\n1,Band,80,B\n2,Art,90,A")), [{ Art: "F", Band: 80 }, { Art: 90 }]);
+  assert.deepEqual(marks(read("ID,Art,PE,Band\n1,NP,72,90\n2,65,70,NC\n3,80,U,85")), [{ Art: "F", PE: 72, Band: 90 }, { Art: 65, PE: 70, Band: "F" }, { Art: 80, PE: "F", Band: 85 }]);
+  assert.deepEqual(read("ID,Course,Current Grade,Last Semester Grade\n1,Art,70,NC\n2,Art,80,B").students.map((s) => s.prior.courses[0].mark), ["F", "B"]);
+  // A column of something else is no list of codes.
+  const names = readTable("a.csv", ["ID,Course,Grade", ...Array.from({ length: 30 }, (_, i) => `${i},Art,Teacher ${i}`)].join("\n"));
+  assert.deepEqual(failCodesIn(names), []);
+});
+
+test("a GPA out of 100 is read, and reads the same on the page", () => {
+  const r = read("ID,Course,Score,Cumulative Average\n1,Art,80,91.5\n2,Art,80,62%\n3,Art,80,48\n4,Art,80,0\n5,Art,80,");
+  assert.deepEqual(r.students.map((s) => s.prior.gpa), [3.65, 0.7, 0, null, null]);
+  assert.equal(r.settings.gpaOutOf100, true);
+  assert.deepEqual(r.issues, []);
+  assert.deepEqual(r.students.slice(0, 3).map((s) => gpaText(s.prior.gpa, true)), ["91.5", "62", "55 or lower"]);
+  assert.equal(reasonText({ code: "low_start", values: { gpa: 1.35 } }, "semester", true), "Before this semester: 68.5 GPA");
+  assert.equal(read("ID,Course,Score,GPA\n1,Art,80,3.1").settings.gpaOutOf100, undefined);
+  // It stands for the same as the percent the scoring takes a 4 point GPA for.
+  const first = (gpa) => scoreAll([{ studentId: "1", gradeLevel: 10, courses: [{ name: "Art", mark: null }], prior: { gpa } }], { schoolDaysElapsed: 1, termDays: 90, passingPercent: 60, listLength: 10 }, RULESET).results[0].score;
+  assert.equal(first(read("ID,Course,Score,GPA\n1,Art,,75").students[0].prior.gpa), first(2));
+});
+
+test("a GPA of 0 for most of a grade level means there is none yet", () => {
+  const rows = Array.from({ length: 16 }, (_, i) => `${i + 1},${i < 8 ? 9 : 10},Art,80,${i < 7 ? 0 : i === 8 ? 0 : 2.5}`);
+  const r = read(["ID,Grade Level,Course,Score,GPA", ...rows].join("\n"));
+  assert.deepEqual([r.students.slice(0, 8).map((s) => s.prior.gpa), r.students[8].prior.gpa], [[...Array(7).fill(null), 2.5], 0]);
+  assert.deepEqual(r.issues, ["7 of 8 students in grade 9 have a GPA of 0, so those were read as having none yet."]);
 });

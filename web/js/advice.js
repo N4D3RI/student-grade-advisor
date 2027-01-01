@@ -5,8 +5,10 @@
 
 const classes = (n) => `${n} ${n === 1 ? "class" : "classes"}`;
 export const markText = (mark) => (mark === null ? "No grade" : typeof mark === "number" ? `${mark}%` : mark);
-// A GPA always shows a decimal, and no more than two: 2.0, 2.3, 2.33.
-export const gpaText = (gpa) => String(Math.round(gpa * 100) / 100).replace(/^\d+$/, "$&.0");
+// A GPA always shows a decimal, and no more than two: 2.0, 2.3, 2.33. At a school where it is out of 100
+// it reads as it does there, down to the 55 that stands for a 0.
+export const gpaText = (gpa, outOf100 = false) =>
+  outOf100 ? (gpa > 0 ? String(Math.round((55 + 10 * gpa) * 10) / 10) : "55 or lower") : String(Math.round(gpa * 100) / 100).replace(/^\d+$/, "$&.0");
 // Where grades start over each quarter, the mark is the semester so far, and `periods` has its parts.
 const classText = ({ name, mark, periods }) => `${name} (${markText(mark)}${periods?.some((p) => p !== mark) ? `, from ${periods.map(markText).join(" and ")}` : ""})`;
 const list = (courses) => courses.map(classText).join(", ");
@@ -22,12 +24,12 @@ const WORDING = {
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   failed_last_term: (v, span) => (v.classes ? `Failing ${v.classes.length === 1 ? "grade" : "grades"} in ${classes(v.classes.length)} last ${span}: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last ${span}`),
-  low_start: (v, span) => `Before this ${span}: ${gpaText(v.gpa)} GPA${v.attendanceRate === undefined ? "" : ` and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`}`,
+  low_start: (v, span, outOf100) => `Before this ${span}: ${gpaText(v.gpa, outOf100)} GPA${v.attendanceRate === undefined ? "" : ` and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`}`,
 };
 
 // `span` is what a final grade covers, a semester or a school year.
-export const reasonText = (reason, span = "semester") =>
-  Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values, span) : "Another warning sign in these records";
+export const reasonText = (reason, span = "semester", gpaOutOf100 = false) =>
+  Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values, span, gpaOutOf100) : "Another warning sign in these records";
 
 // One line for each class that is failing or close to it. Scoring assumes work is spread
 // evenly over the semester, so these are rough.

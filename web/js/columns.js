@@ -1,6 +1,6 @@
 // Works out which column holds what. The counselor always sees and can change the result.
 
-import { NOT_GRADED, NO_GRADE, cell, isGrade, isLetter, isPercent, largest, percents, plain } from "./cells.js";
+import { FAILED, cell, isCode, isGrade, isLetter, isPercent, largest, percents, plain } from "./cells.js";
 import { FileProblem, parseCsv } from "./csv.js";
 import { dateReader } from "./days.js";
 import { namesWholeYear, periodOf, placesOf, planPeriods, schoolYearIn } from "./schoolyear.js";
@@ -33,7 +33,7 @@ export const FIELDS = [
   { key: "absenceDate", label: "Date of each absence", names: ["attendance date", "absence date", "att date", "date absent", "absent date", "calendar date", "date"] },
   { key: "absenceCode", label: "Attendance code", names: ["attendance description", "absence description", "attendance code description", "code description", "att description", "attendance type", "absence type", "attendance status", "attendance code", "absence code", "att code", "status", "code", "type", "attendance", "absent", "absence reason", "reason", "excuse", "description"] },
   { key: "classPeriod", label: "Class period", names: ["class period", "attendance period", "period number", "period name", "period", "per", "hour", "block"] },
-  { key: "gpa", label: "GPA before this semester", names: ["cumulative unweighted gpa", "cumulative gpa", "cum gpa", "overall gpa", "prior gpa", "previous gpa", "last year gpa", "last year s gpa", "gpa last year", "unweighted gpa", "gpa"], like: /\bgpa\b/ },
+  { key: "gpa", label: "GPA before this semester", names: ["cumulative unweighted gpa", "cumulative gpa", "cum gpa", "cumulative average", "cumulative avg", "cum average", "cum avg", "overall gpa", "prior gpa", "previous gpa", "last year gpa", "last year s gpa", "gpa last year", "unweighted gpa", "gpa"], like: /\bgpa\b/ },
   { key: "lastGrade", label: "Grade last semester", names: ["last semester grade", "grade last semester", "previous semester grade", "prior semester grade", "last semester s grade"] },
   { key: "failedClasses", label: "Classes failed last semester", names: ["classes failed last semester", "courses failed last semester", "classes failed", "courses failed", "failed classes", "failed courses", "prior failures"] },
 ];
@@ -61,7 +61,7 @@ function fieldFor(header, values) {
     return filled.filter((v) => schoolYearIn(v, header)).length >= 0.9 * filled.length ? "schoolYear" : undefined;
   }
   // A guess from part of a name also has to look right.
-  if (field?.key === "grade" && rankOf(field, h) < 0 && values.some((v) => v && !isGrade(v.trim()) && !NOT_GRADED.has(v.trim().toUpperCase()) && !NO_GRADE.has(v.trim().toUpperCase()))) return undefined;
+  if (field?.key === "grade" && rankOf(field, h) < 0 && values.some((v) => v && !isGrade(v.trim()) && !isCode(v.trim()))) return undefined;
   return field?.key;
 }
 
@@ -114,7 +114,7 @@ function fillFromLetters({ headers, rows }) {
     if (letter === percent || !letters) continue;
     for (const { cells } of rows) {
       const [number, text] = [(cells[percent] ?? "").trim(), (cells[letter] ?? "").trim()];
-      const says = /^[A-D][+-]?$/i.test(text) || NOT_GRADED.has(text.toUpperCase()) || (text && NO_GRADE.has(text.toUpperCase()));
+      const says = /^[A-D][+-]?$/i.test(text) || (text && isCode(text));
       if ((number === "" || parseFloat(number) === 0) && (says || (number === "" && isLetter(text)))) cells[percent] = text;
     }
   }
@@ -252,6 +252,23 @@ export function gradesInPast(table) {
   }
   const columns = found.filter((p) => p.kind !== "exam").map(({ key }) => ({ column: key, ...places.get(key) }));
   return () => (columns.length ? columns : [{ column: m.grade, ...whole }]);
+}
+
+// The codes among the grades of a file that can mean a failed class, the most frequent first. `chosen`
+// says what the counselor decided about them. Codes that always mean the same are left out.
+export function failCodesIn(table, chosen = {}) {
+  const { rows, mapping: m } = table;
+  const columns = new Set([...["grade", ...EARLIER, "lastGrade"].map((key) => m[key]), ...(m.period < 0 ? periodsIn(table).map((p) => p.key) : [])].filter((i) => i >= 0));
+  const found = new Map();
+  for (const row of rows) {
+    for (const i of columns) {
+      const code = cell(row, i).toUpperCase();
+      if (code && !isGrade(code) && !/^[\d.,%-]+$/.test(code) && (FAILED.has(code) || !isCode(code))) found.set(code, (found.get(code) ?? 0) + 1);
+    }
+  }
+  // Dozens of different texts are no codes.
+  const codes = [...found].filter(([code]) => found.size <= 20 || FAILED.has(code)).sort((a, b) => b[1] - a[1]);
+  return codes.map(([code, n]) => ({ code, rows: n, fails: chosen[code] ?? FAILED.has(code) }));
 }
 
 // Whether a file has the grades of more than one semester, so that more than one can be tested.

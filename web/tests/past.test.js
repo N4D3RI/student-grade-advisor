@@ -6,7 +6,7 @@ import { hasSemesters, mappingProblems, onlyThisYear, readTable, usePeriods } fr
 import { finalGradesIn } from "../js/past.js";
 import { contextOf } from "../js/periods.js";
 import { buildRoster, forScoring } from "../js/roster.js";
-import { schoolYearIn } from "../js/schoolyear.js";
+import { guessSchoolDays, guessSpring, sameSpring, schoolYearIn, semesterOf } from "../js/schoolyear.js";
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 
@@ -15,7 +15,7 @@ const SETTINGS = { term: "Fall 2026", termStarts: "", termEnds: "", recordsDate:
 function read(csvs, { when = {}, ...over } = {}) {
   const settings = { ...SETTINGS, ...over };
   const tables = [].concat(csvs).map((text, i) => readTable(`f${i}.csv`, text));
-  for (const t of tables) usePeriods(t, { date: settings.recordsDate, wholeYear: settings.wholeYear, ...when });
+  for (const t of tables) usePeriods(t, { date: settings.recordsDate, wholeYear: settings.wholeYear, begun: settings.begun, ...when });
   return { tables, ...buildRoster(tables, settings) };
 }
 const student = (roster, id) => roster.students.find((s) => s.studentId === id);
@@ -108,9 +108,33 @@ test("stored grades in the spring: this year's first semester is the last one", 
   assert.deepEqual(before(roster, "101"), [{ Geometry: 63, Chemistry: 41 }, 4, 1.79]);
   assert.deepEqual(roster.students.map((s) => [s.studentId, s.gradeLevel, s.courses.length]), [["101", 11, 0], ["104", 10, 0]]);
   // Early in January only the counselor knows whether the fall is over.
-  const [fall, spring] = [undefined, ""].map((now) => read(withFall, { recordsDate: "2027-01-08", when: { now } }));
+  const [fall, spring] = [false, "2027-01-03"].map((begun) => read(withFall, { recordsDate: "2027-01-08", begun }));
   assert.deepEqual([student(fall, "101").courses.map((c) => c.mark), before(fall, "101")[0].Algebra], [[63, 41], 55]);
   assert.deepEqual([student(spring, "101").courses, before(spring, "101")[0]], [[], { Geometry: 63, Chemistry: 41 }]);
+});
+
+test("between the semesters, what the counselor says decides which grades are last semester's", () => {
+  const file = (...periods) => ["Student ID,Course,Grading Period,Grade", ...periods.flatMap((p) => [1, 2, 3].map((id) => `${id},Art,${p},${60 + id}`))].join("\n");
+  const grades = (date, begun, periods, when) => {
+    const s = student(read(file(...periods), { recordsDate: date, begun, when }), "1");
+    return [s.courses.length, s.prior.courses.length];
+  };
+  const [thisOne, lastOne] = [[1, 0], [0, 1]];
+  for (const date of ["2027-01-12", "2027-02-04"]) {
+    assert.deepEqual([false, guessSpring(date)].map((begun) => grades(date, begun, ["Q1", "Q2"])), [thisOne, lastOne], date);
+    assert.deepEqual([false, guessSpring(date)].map((begun) => grades(date, begun, ["S1", "Q3"])), [thisOne, [1, 1]], date);
+  }
+  assert.deepEqual(grades("2027-02-11", false, ["Q1", "Q2"]), lastOne, "over everywhere");
+  assert.deepEqual(grades("2027-01-12", "2027-01-03", ["T1", "T2"]), [1, 1], "a second trimester is always in it");
+
+  const on = (begun, ...dates) => dates.map((date) => [semesterOf(date, false, begun), guessSchoolDays({ recordsDate: date, begun })]);
+  assert.deepEqual(on(undefined, "2027-01-12", "2027-02-04"), [["Fall 2026", null], ["Spring 2027", 11]]);
+  assert.deepEqual(on(false, "2027-01-12", "2027-02-04", "2027-02-11"), [["Fall 2026", 85], ["Fall 2026", 88], ["Spring 2027", 16]]);
+  assert.deepEqual(on("2027-01-03", "2027-01-12", "2027-02-04", "2027-03-01"), [["Spring 2027", 7], ["Spring 2027", 24], ["Spring 2027", 41]]);
+  assert.equal(semesterOf("2027-01-12", true, "2027-01-03"), "2026-27");
+  // It is asked once, and again only while the answer was "not yet".
+  assert.deepEqual(["2027-01-19", "2027-05-01", "2027-08-15", "2028-01-12"].map((date) => sameSpring("2027-01-03", date)), ["2027-01-03", "2027-01-03", undefined, undefined]);
+  assert.equal(sameSpring(false, "2027-01-19"), undefined);
 });
 
 test("a year alone can be the one a school year begins or ends in", () => {

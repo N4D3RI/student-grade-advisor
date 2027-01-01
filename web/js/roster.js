@@ -3,8 +3,8 @@
 
 import { semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { NOT_GRADED, NO_GRADE, largest, plain } from "./cells.js";
-import { EARLIER, gradesInPast, hasData, meetsIn, useOfRow } from "./columns.js";
+import { FAILED, NOT_GRADED, NO_GRADE, largest, plain } from "./cells.js";
+import { EARLIER, failCodesIn, gradesInPast, hasData, meetsIn, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
 import { usePast } from "./past.js";
@@ -14,6 +14,8 @@ import { guessSchoolDays, termLength, weekdaysAfter } from "./schoolyear.js";
 const LETTERS = /^([A-D][+-]?|[EF])$/;
 
 // Optional history. Each has a name for messages and a test for a usable value.
+// A GPA out of 100 as one out of 4. It is the reverse of gpaPercent() in scoring/facts.js.
+const outOfFour = (average) => Number(Math.min(5, Math.max(0, (average - 55) / 10)).toFixed(4));
 const PRIOR = {
   gpa: ["GPA", (n) => n >= 0 && n <= 5],
   failedClasses: ["number of failed classes", (n) => Number.isInteger(n) && n >= 0 && n <= 20],
@@ -69,6 +71,7 @@ export function buildRoster(tables, given) {
   const averaged = new Set(); // students whose days missed are the average of their classes
   const lists = []; // files that only have absences
   const planned = new Map(); // the classes of each student where a file says no more about them
+  let gpaOutOf100 = false;
   const past = new Map(); // what files with earlier school years say about each student
   const here = { any: new Set(), listed: new Set() }; // students in this year's files, and in those that list them all
   const readId = idReader(tables);
@@ -91,13 +94,14 @@ export function buildRoster(tables, given) {
     const values = (key) => rows.map((r) => number(written(r, key))).filter((n) => n !== null);
     const shares = new Map();
     const isShare = (key) => {
-      if (typeof key !== "number" && !["grade", ...EARLIER, "lastGrade"].includes(key)) return false;
       if (!shares.has(key)) shares.set(key, values(key).some((n) => n % 1) && values(key).every((n) => n <= 1));
       return shares.get(key);
     };
     const get = (row, key) => {
       const text = written(row, key);
-      return isShare(key) && number(text) !== null ? String(Number((number(text) * 100).toFixed(4))) : text;
+      if (!text || (typeof key !== "number" && !["grade", ...EARLIER, "lastGrade"].includes(key))) return text;
+      if (number(text) !== null) return isShare(key) ? String(Number((number(text) * 100).toFixed(4))) : text;
+      return (settings.failCodes?.[text.toUpperCase()] ?? FAILED.has(text.toUpperCase())) ? "F" : text;
     };
     const report = (row, what) => issues.push(`${table.name}, line ${row.line}: ${what}`);
 
@@ -110,8 +114,15 @@ export function buildRoster(tables, given) {
     }
     const mostPresent = highest("attendanceRate");
     const rateScale = mostPresent > -Infinity && mostPresent <= 1 ? 1 : 100;
-    const gpaScale = highest("gpa") <= 5;
-    if (!gpaScale) issues.push(`${table.name}: the GPA column goes above 5, so it was left out. This version reads a 4 point scale.`);
+    const topGpa = highest("gpa");
+    const outOf100 = topGpa > 20 && topGpa <= 120 && values("gpa").every((n) => n === 0 || n > 12);
+    const gpaScale = topGpa <= 5 || outOf100;
+    if (outOf100) gpaOutOf100 = true;
+    if (!gpaScale) issues.push(`${table.name}: the GPA column goes up to ${topGpa}, so it was left out. This version reads a GPA out of 4 or out of 100.`);
+    const priors = outOf100 ? { ...PRIOR, gpa: ["GPA", (n) => n >= 0 && n <= 120, (n) => (n === 0 ? null : outOfFour(n))] } : PRIOR;
+
+    const failing = failCodesIn(table, settings.failCodes).filter((c) => c.fails);
+    if (failing.length) issues.push(`${table.name}: ${failing.map((c) => c.code).join(", ")} ${failing.length === 1 ? "was" : "were"} read as failing, in ${failing.reduce((sum, c) => sum + c.rows, 0)} grades.`);
 
     // Last year's attendance can be a percent, a share or the days missed.
     const lastYear = plain(table.headers[m.lastAttendance] ?? "").match(/\babs/) ? "days" : highest("lastAttendance") <= 1 ? "share" : "percent";
@@ -138,7 +149,7 @@ export function buildRoster(tables, given) {
       if (name && s.name && !samePerson(name, s.name)) report(row, `student ID ${id} is used for both ${s.name} and ${name}. Check the file.`);
       s.name ||= name;
       if (table.past?.rows.has(row)) {
-        readPast(row, s, get, table.past.rows.get(row), inPast(row), unread);
+        readPast(row, s, get, table.past.rows.get(row), inPast(row), unread, gpaScale && priors.gpa);
         continue;
       }
       here.any.add(s);
@@ -156,7 +167,7 @@ export function buildRoster(tables, given) {
       if (use === "year") wholeYear.push([row, s]);
       if (use === "listed") planned.set(s, (planned.get(s) ?? new Set()).add(courseName(row, get)));
       if (["now", "year", "none"].includes(use)) readAttendance(row, s, get, report, rateScale, absences);
-      for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, row, s, get, report);
+      for (const key of Object.keys(PRIOR)) if (key !== "gpa" || gpaScale) readPrior(key, priors[key], row, s, get, report);
       readLastAttendance(row, s, get, report, lastYear);
     }
     // A class that is only graded for the whole year has no other row.
@@ -175,7 +186,7 @@ export function buildRoster(tables, given) {
     const mark = number(text);
     if (mark === null && LETTERS.test(text)) return text;
     if (mark !== null && mark >= 0 && mark <= 120) return mark;
-    if (!NO_GRADE.has(text)) report(row, `class grade "${get(row, key)}" could not be read.`);
+    if (!NO_GRADE.has(text) && settings.failCodes?.[text] !== false) report(row, `class grade "${get(row, key)}" could not be read.`);
     return null;
   }
 
@@ -214,7 +225,7 @@ export function buildRoster(tables, given) {
   }
 
   // A row from an earlier school year. Its grade level is the one from then.
-  function readPast(row, s, get, year, places, unread) {
+  function readPast(row, s, get, year, places, unread, gpaIn) {
     if (!past.has(s)) past.set(s, { grades: [], gpas: new Set(), year: 0, levels: new Map() });
     const known = past.get(s);
     for (const { column, ...place } of places) {
@@ -224,7 +235,7 @@ export function buildRoster(tables, given) {
       if (mark !== null) known.grades.push({ year, ...place, name: courseName(row, get), mark });
     }
     const gpa = number(get(row, "gpa"));
-    if (gpa !== null && gpa >= 0 && gpa <= 5) known.gpas.add(gpa);
+    if (gpaIn && gpa !== null && gpaIn[1](gpa)) known.gpas.add(gpaIn[2] ? gpaIn[2](gpa) : gpa);
     if (year > known.year) Object.assign(known, { year, levels: new Map() });
     const level = year === known.year ? levelIn(get(row, "gradeLevel")) : null;
     if (level) known.levels.set(level, (known.levels.get(level) ?? 0) + 1);
@@ -327,12 +338,13 @@ export function buildRoster(tables, given) {
     report(row, `student ${s.studentId} has more than one attendance figure. The higher absence was used.`);
   }
 
-  function readPrior(key, row, s, get, report) {
-    const [what, usable] = PRIOR[key];
+  function readPrior(key, [what, usable, convert = (n) => n], row, s, get, report) {
     const text = get(row, key);
     if (NO_GRADE.has(text.toUpperCase())) return;
-    const value = number(text);
-    if (value === null || !usable(value)) report(row, `${what} "${text}" could not be read.`);
+    const given = number(text);
+    const value = given === null ? null : convert(given);
+    if (given === null || !usable(given)) report(row, `${what} "${text}" could not be read.`);
+    else if (value === null) return;
     else if (s.prior[key] !== null && s.prior[key] !== value) report(row, `student ${s.studentId} has more than one ${what}. The first was used.`);
     else s.prior[key] = value;
   }
@@ -384,11 +396,12 @@ export function buildRoster(tables, given) {
   if (!has.grades && !has.attendance && !list.some(before)) throw new FileProblem("No grades or attendance could be read. Check that the right columns are chosen.");
   for (const s of list) s.name ||= `Student ${s.studentId}`;
   blankUngraded(list, issues);
+  blankNoGpa(list, issues);
   // With nothing from this semester yet, it has only just begun, whatever the date suggests.
   const schoolDays = has.grades || has.attendance ? daysIntoTerm(list, settings, issues) : settings.schoolDays || 1;
   leaveOutUngraded(list, { ...settings, schoolDays }, tables.some((t) => t.periods), issues);
   const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
-  return { students: list, issues: [...new Set(issues)], has, settings: { ...settings, schoolDays, termDays } };
+  return { students: list, issues: [...new Set(issues)], has, settings: { ...settings, schoolDays, termDays, ...(gpaOutOf100 && { gpaOutOf100 }) } };
 }
 
 // How far into the term it is decides how much an early grade is trusted. The counselor says
@@ -412,6 +425,16 @@ function blankUngraded(students, issues) {
     if (marks.length < 5 || zeros.length <= marks.length / 2) continue;
     for (const c of zeros) c.mark = null;
     issues.push(`${name}: ${zeros.length} of ${marks.length} students have a 0, so those were read as not graded yet.`);
+  }
+}
+
+// Some also export a GPA of 0 for students who have none yet, such as new 9th graders.
+function blankNoGpa(students, issues) {
+  for (const [level, all] of Map.groupBy(students.filter((s) => s.prior.gpa !== null), (s) => s.gradeLevel)) {
+    const zeros = all.filter((s) => s.prior.gpa === 0);
+    if (all.length < 5 || zeros.length <= all.length / 2) continue;
+    for (const s of zeros) s.prior.gpa = null;
+    issues.push(`${zeros.length} of ${all.length} students${level ? ` in grade ${level}` : ""} have a GPA of 0, so those were read as having none yet.`);
   }
 }
 

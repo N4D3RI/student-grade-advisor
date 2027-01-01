@@ -286,9 +286,11 @@ function validRoster(r) {
   const s = r?.settings;
   return (
     text(s?.term, s?.termStarts ?? "", s?.termEnds, s?.recordsDate) &&
-    Object.values(s.absentCodes ?? {}).every((v) => typeof v === "boolean") &&
+    [s.absentCodes, s.failCodes].every((codes) => Object.values(codes ?? {}).every((v) => typeof v === "boolean")) &&
     Number.isFinite(s.passingMark) &&
     yesOrNo(s.wholeYear) &&
+    yesOrNo(s.gpaOutOf100) &&
+    (s.begun === false || text(s.begun ?? "")) &&
     numberOrNull(s.schoolDays, s.termDays ?? null) &&
     Array.isArray(restartsOf(s)) &&
     text(...restartsOf(s)) &&

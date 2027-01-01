@@ -15,7 +15,7 @@ import { semesterOf } from "./schoolyear.js";
 const FEWEST = 10; // students who failed, and who did not, before a semester can teach anything
 
 // Students as scoring sees them, with what it has to know about the records they are from.
-export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings), wholeYear: settings.wholeYear === true });
+export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings), wholeYear: settings.wholeYear === true, begun: settings.begun });
 
 // A semester that is over, from records partway through it (one or more sets) and the final grades. It
 // keeps no names, IDs or grades, only where each class seemed to be heading and whether the student
@@ -29,8 +29,8 @@ export function pastSemester(sets, finals) {
       return classes && marks ? [{ classes, failed: marks.some((mark) => isFailing(mark, context.passingPercent)) }] : [];
     });
   });
-  const { context: { recordsDate }, wholeYear } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a));
-  return { name: semesterOf(recordsDate, wholeYear), recordsDate, wholeYear, cases };
+  const { context: { recordsDate }, wholeYear, begun } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a));
+  return { name: semesterOf(recordsDate, wholeYear, begun), recordsDate, wholeYear, cases };
 }
 
 // The semesters in the work file with final grades. Students who were helped count like the others, so
