@@ -44,21 +44,21 @@ export function neededToPass(result) {
 export const checkText = ({ checkMarks }) =>
   checkMarks.length ? `Check with the teacher first: ${list(checkMarks)} ${checkMarks.length > 1 ? "are" : "is"} far below the other grades. This may be a mistake or work not entered yet.` : "";
 
-// For example "attendance or a grade in Art".
-export function missingText(result) {
-  const { missing } = result;
+// For example "attendance or grade in Art". `has` says what the files hold. What nobody has is said once above the list.
+const ALL = { grades: true, attendance: true };
+export function missingText({ missing }, has = ALL) {
   const ungraded = missing.filter((m) => m.course).map((m) => m.course);
   const parts = [];
-  if (missing.some((m) => /absen|attend|enrolled|schoolDays/i.test(m.field) && !m.field.startsWith("prior"))) parts.push("attendance");
-  if (ungraded.length) parts.push(`grade in ${ungraded.join(", ")}`);
-  else if (missing.some((m) => m.field === "courses")) parts.push("class grades");
+  if (has.attendance && missing.some((m) => /absen|attend|enrolled|schoolDays/i.test(m.field) && !m.field.startsWith("prior"))) parts.push("attendance");
+  if (has.grades && ungraded.length) parts.push(`grade in ${ungraded.join(", ")}`);
+  else if (has.grades && missing.some((m) => m.field === "courses")) parts.push("class grades");
   return parts.join(" or ");
 }
 
 // For students too far behind for a check-in alone.
 export const BEYOND = "Even much better work from here on would probably not be enough to pass every class.";
 
-export function nextStep(result) {
+export function nextStep(result, has = ALL) {
   const codes = new Set(result.reasons.map((r) => r.code));
   // Two or three days missed are no reason to start with attendance when there are grades to talk about.
   const absentOften = result.reasons.some((r) => r.code === "missed_days" && r.strength === "strong");
@@ -78,7 +78,9 @@ export function nextStep(result) {
   }
   if (result.reasons.length) return "Look through the records below and check in with the student.";
   if (result.level === "not_enough_data") {
-    return `Find out why there is no usable ${missingText(result)} for this student. New or transferring students are often missing from exports.`;
+    const missing = missingText(result, has);
+    return missing ? `Find out why there is no usable ${missing} for this student. New or transferring students are often missing from exports.`
+      : `There is too little to go on without ${has.grades ? "attendance" : "grades"}. Open newer records when you have them.`;
   }
   return "Nothing in these records calls for a check-in. You may know something they do not show.";
 }

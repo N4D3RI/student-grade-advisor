@@ -94,27 +94,32 @@ function applyRule(rule, facts, grade, day) {
  * gradually. All of this fades as the term runs out. What is left is compared
  * with how far marks still tend to move, which gives a chance of failing.
  *
- * A class with no mark yet is taken to stand at the usual level. It counts for
- * less as the term goes on, because a class still without a mark then is
- * probably not one that gets graded. That is its weight.
+ * A class with no mark yet is taken to stand at the usual level. There, last
+ * year's GPA and last semester's marks count for half each, since the class
+ * itself says nothing yet. It counts for less as the term goes on, because a
+ * class still without a mark then is probably not one that gets graded. That is
+ * its weight.
  *
  * Where marks started over and the ones from before are not known, a mark only
  * rests on the days since then. It is treated like a mark that early in a term.
  *
  * null when there is neither a mark nor any history to go on.
  */
-function outlook({ classes, remaining, facts, history }, u) {
-  const trusted = classes.filter(({ margin, check }) => margin !== null && !check);
-  if (classes.length === 0 || (trusted.length === 0 && history === null)) return null;
-  const average = trusted.length === 0 ? history
-    : trusted.reduce((sum, { margin }) => sum + margin, 0) / trusted.length;
+function outlook({ classes, remaining, facts, history, daysKnown }, u) {
+  const mean = (list) => (list.length === 0 ? null : list.reduce((sum, margin) => sum + margin, 0) / list.length);
+  const average = mean(classes.filter(({ margin, check }) => margin !== null && !check).map(({ margin }) => margin));
+  const before = mean([history.gpa, history.last].filter((level) => level !== null));
+  if (classes.length === 0 || (average === null && before === null)) return null;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
-  const usual = average + u.history * ((history ?? average) - average) - u.failedClass * failed;
+  const usualFrom = (past) => (average === null ? past : average + u.history * ((past ?? average) - average)) - u.failedClass * failed;
+  const [usual, withoutMark] = [usualFrom(history.gpa ?? history.last), usualFrom(before)];
   const rate = Math.max(facts.absence_rate.min, 0);
-  const strain = Math.sqrt(remaining) * u.absence * Math.max(0, rate - u.absenceFrom);
+  // One day missed in the first week is a high rate, but says little yet.
+  const sure = daysKnown === null ? 1 : daysKnown / (daysKnown + u.absenceDays);
+  const strain = Math.sqrt(remaining) * u.absence * sure * Math.max(0, rate - u.absenceFrom);
   return classes.map(({ margin, check, last, gone }) => {
     const pull = (1 - gone) / (1 + gone / u.settle);
-    const usualHere = last === null ? usual : usual + u.sameClass * (last - usual);
+    const usualHere = last !== null ? usual + u.sameClass * (last - usual) : margin === null ? withoutMark : usual;
     return {
       weight: margin === null ? pull : 1,
       most: check ? u.doubt : u.sure, // the chance of failing never goes above this

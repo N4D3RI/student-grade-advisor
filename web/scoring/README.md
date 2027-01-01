@@ -96,8 +96,10 @@ Urgency comes from the chance of failing at least one class.
    GPA, or last semester's marks without one, less 5 points for each class failed
    last semester. If they had the same class last semester, its mark then is half
    of what is usual there. The pull is strong in the first weeks and small after
-   midterm. Absences take a little off. A class with no mark yet stands at the
-   usual level and counts for less as the semester goes on.
+   midterm. Absences take a little off, and less in the first weeks, when one
+   missed day is already a high rate. A class with no mark yet stands at the usual
+   level, where the GPA and last semester's marks then count for half each, and it
+   counts for less as the semester goes on.
 3. The result is compared with how far marks still tend to move in the time left.
    Three points above passing is precarious in week three and fairly safe in the
    last week. This gives a chance of failing each class.
@@ -121,6 +123,7 @@ failing the most classes first, then the lowest mark.
 | When | Real records | Ranked above, simple list | This list | List of 20%, simple list | This list |
 | --- | --- | --- | --- | --- | --- |
 | Before the first mark | China | 87.3% | 89.2% | 87.8% | 89.4% |
+| Before the first mark | US colleges | 79.8% | 80.8% | 28.8% | 30.1% |
 | August 30 to October 16 | China | 87.7% | 91.3% | 79.8% | 85.1% |
 | A third of the year | Portugal | 91.5% | 92.2% | 83.6% | 85.5% |
 | Midterm | China | 91.4% | 93.2% | 91.3% | 93.4% |
@@ -140,8 +143,14 @@ high schools. Brazil is about 23,600 students at Rio de Janeiro's city schools,
 most of them in ninth grade, also set aside beforehand. There the question is who
 averages a failing mark over the two quarters of a semester in one of three
 subjects. The results for China and Portugal are from version 6. Later versions
-give the same ones, because they only change what happens where marks start over
-and who comes first.
+give the same ones to 0.1 points, because they only change who comes first, what
+happens where marks start over, and what is usual in a class without a mark.
+
+The US colleges are two in a practice sample of university records from 1988 to
+2018, with half of the students set aside beforehand, or 137,000 semesters. Those
+records have final grades only, so they can test the first day and nothing later.
+One student in ten failed a class there each semester, so even a perfect list of
+20% would be half students who pass.
 
 * **Trained models did little better.** Trained on the Chinese school's own
   records and tried on students or semesters they had not seen, they reached
@@ -153,15 +162,25 @@ and who comes first.
   rule written down first. Version 4 to 5 went from 92.3% to 93.1% at midterm.
   Version 5 to 6 went from 93.1% to 93.2%, and from 91.8% to 92.2% when 15% of
   marks were missing. Version 7 to 8 went from 93.7% to 94.3% after the first
-  quarter in Brazil, and from 93.9% to 94.7% after the third.
-* **No group was left out.** Split by sex, town or country, boarding, home
-  internet, mother's education and parents together or apart, no group failed
-  more often than its urgency suggested, beyond the margin of error of 1 to 3
-  points. These traits were used only for this check.
+  quarter in Brazil, and from 93.9% to 94.7% after the third. Version 9 to 10 went
+  from 80.2% to 80.8% before the first mark at the US colleges.
+* **Once there were marks, no group was left out.** Split by sex, town or country,
+  boarding, home internet, mother's education and parents together or apart, no
+  group in China or Portugal failed more often than its urgency suggested, beyond
+  the margin of error of 1 to 3 points.
+* **Before the first mark, some groups are placed too low.** In the US records
+  21.2% of Black students failed a class, against 17.5% of all students with the
+  same urgency. For international students it was 14.2% against 11.0%. Hispanic
+  and Asian students and men failed about 1 point more often than their urgency
+  suggested, and women 1 point less. A list by GPA has the same gaps, because they
+  come from what earlier grades do not show. So use the list of the first days
+  beside what teachers and counselors already know. These traits were used only
+  for these checks.
 
 What this does not show:
 
-* None of these are US schools. The records say nothing about race or income.
+* None of these are US high schools. Whether the gaps between groups above last
+  once there are marks is not known, and nothing here says anything about income.
 * Only the Brazilian records had attendance. Once grades were known, absences
   added little there, and counting them for more did not improve the list.
 * Rio's city hall replaced the IDs and slightly changed the numbers before it
@@ -178,8 +197,10 @@ data](https://archive.ics.uci.edu/dataset/320/student+performance). The Chinese
 ones were published for a [data visualization
 contest](https://github.com/yxq903/SHUZHI-DataVisualization), and the Brazilian
 ones for a [hiring
-challenge](https://github.com/prefeitura-rio/desafio-cientista-dados-peqc). No
-records are kept in this repository.
+challenge](https://github.com/prefeitura-rio/desafio-cientista-dados-peqc). The US
+ones are [midfielddata](https://github.com/MIDFIELDR/midfielddata), which its
+authors publish for practice and not for research, so they say nothing here about
+colleges or their students. No records are kept in this repository.
 
 ## Schools that start marks over
 

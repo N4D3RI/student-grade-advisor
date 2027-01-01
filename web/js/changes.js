@@ -9,7 +9,7 @@ import { lastBefore } from "./records.js";
 const POINTS = 5; // percentage points in one class
 const LETTER_STEPS = 2; // for example B to C+
 const COMFORTABLE = 15; // points above passing. A fall from 97 to 91 is not a warning.
-const NEW_ABSENCES = 2;
+const NEW_ABSENCES = 2; // one missed day says little either way
 const MISSED_RECENTLY = 0.1; // share of the school days since the last records
 const DAYS_FOR_RECOVERY = 5;
 
@@ -66,7 +66,7 @@ export function compare(before, now, passingPercent) {
     const earlier = before.daysAbsent / daysOf(before);
     // Someone who always misses a tenth has not changed, so it also has to be worse than before.
     if (missed >= NEW_ABSENCES && missed / days >= MISSED_RECENTLY && missed / days > earlier) add("slipping", `Missed ${missed} of the last ${days} school days`);
-    else if (missed === 0 && days >= DAYS_FOR_RECOVERY && earlier >= MISSED_RECENTLY) add("recovering", `No absences in the last ${days} school days`);
+    else if (missed === 0 && days >= DAYS_FOR_RECOVERY && before.daysAbsent >= NEW_ABSENCES && earlier >= MISSED_RECENTLY) add("recovering", `No absences in the last ${days} school days`);
   }
 
   // With mixed news the worst comes first, and every note is still shown.

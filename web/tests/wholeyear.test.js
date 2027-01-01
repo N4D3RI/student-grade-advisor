@@ -136,3 +136,28 @@ test("whole year: the work file keeps it, and what is learned from semesters is 
   assert.equal(learnFrom([semester, years[1]]), null, "a semester says nothing about a year");
   assert.equal(learnFrom([years[1]], { ...learned, wholeYear: false, from: ["Fall 2024"], tested: { ...learned.tested, name: "Spring 2025" } }), null);
 });
+
+test("classes nobody has a grade in: homeroom and classes that ended are left out, and others wait", () => {
+  const file = (head, ...classes) => `ID,Course,${head}\n${[1, 2, 3, 4, 5, 6].map((i) => classes.map((c) => `${i},${c}`).join("\n")).join("\n")}`;
+  const roster = (csv, more = {}) => {
+    const settings = { ...YEAR, ...more };
+    return buildRoster([read(csv, { date: settings.recordsDate, wholeYear: settings.wholeYear })], settings);
+  };
+  const names = (r) => r.students[0].courses.map((c) => c.name);
+
+  const plain = roster(file("Grade", "Art,70", "Homeroom 9A,", "Lunch B,--", "Band,"), { recordsDate: "2026-09-10" });
+  assert.deepEqual(names(plain), ["Art", "Band"], "grades for Band can still come, or have started over");
+  assert.ok(plain.issues.includes("Nobody has a grade in Homeroom 9A, Lunch B, so these classes were left out."));
+  assert.deepEqual(names(roster(`${file("Grade", "Art,70", "Advisory,")}\n7,Advisory,95`)), ["Art", "Advisory"], "somebody has a grade");
+  const days = "ID,Course,Grade,Days Absent,Days Enrolled";
+  assert.deepEqual(names(roster(`${days}\n1,Lunch,,2,20\n1,Art,,2,20`)), ["Art"], "nobody has a grade in anything yet");
+  assert.deepEqual(names(roster(`${days}\n1,Homeroom,,2,20\n2,Homeroom,,1,20`)), ["Homeroom"], "a file for attendance alone");
+
+  const year = file("Q1,Q2,Q3", "Art,70,80,75", "Health,50,60,", "Drama,,,");
+  const settled = roster(year, { restarts: ["2027-02-01"] });
+  assert.deepEqual([names(settled), settled.students[0].prior.courses], [["Art"], [{ name: "Health", mark: 55 }]]);
+  assert.deepEqual(names(roster(year, { recordsDate: "2027-02-08", restarts: ["2027-02-01"] })), ["Art", "Health", "Drama"], "the third quarter has just begun");
+  const spring = roster(year, { wholeYear: false, term: "Spring 2027" });
+  assert.deepEqual([names(spring), spring.students[0].prior.courses], [["Art"], [{ name: "Art", mark: 80 }, { name: "Health", mark: 60 }]]);
+  assert.deepEqual(names(roster(year.split("\n").slice(0, 7).join("\n"))), ["Art", "Health", "Drama"], "two students are too few to tell");
+});

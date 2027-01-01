@@ -388,6 +388,11 @@ test("scoring: missing grades are named", () => {
   assert.equal(missingText(results[0]), "grade in Art");
   const joined = score(read(["ID,Course,Score\n1,Art,90", "ID,Days Absent,Days Enrolled\n1,0,60\n2,0,60"]));
   assert.equal(missingText(joined.results[1]), "class grades");
+  // What nobody has is said once above the list, not for every student.
+  const early = score(read("ID,Course,Score,Days Absent,Days Enrolled\n1,Art,,0,2\n1,Math,,0,2\n2,Art,,,"));
+  assert.deepEqual(early.results.map((x) => missingText(x, { grades: false, attendance: true })), ["", "attendance"]);
+  assert.match(nextStep(early.results[0], { grades: false, attendance: true }), /^There is too little to go on without grades/);
+  assert.match(nextStep(early.results[1], { grades: false, attendance: true }), /^Find out why there is no usable attendance/);
 });
 
 test("scoring: school days typed by the counselor fill in when the file has none", () => {
@@ -617,6 +622,7 @@ test("changes: newly failing, slipping, recovering, or nothing", () => {
   assert.equal(kind(facts({}, 1, 40), facts({}, 4, 50)), "slipping");
   assert.equal(kind(facts({}, 8, 40), facts({}, 10, 50)), null);
   assert.equal(kind(facts({}, 8, 40), facts({}, 8, 50)), "recovering");
+  assert.equal(kind(facts({}, 1, 2), facts({}, 1, 17)), null, "one day missed in the first week is no habit");
   const mixed = compare(facts({ Art: 55, Math: 70 }), facts({ Art: 65, Math: 50 }), 60);
   assert.equal(mixed.kind, "newly_failing");
   assert.match(mixed.notes[0], /^Math went/);

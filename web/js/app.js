@@ -784,7 +784,7 @@ function checkPage() {
 
 const trialNotice = () =>
   state.scorer.status !== "active" &&
-  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, but have not been tested on a US school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, but have not been tested at a US high school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
 
 // Schools that grade by quarter start grades over partway through the semester. Taking a few days of
 // grades for the whole semester would put the wrong students first, so the counselor is told or asked.
@@ -849,7 +849,8 @@ function studentRow({ student, index, result, seenOn }, { changeOnly = false, be
   const last = log.helpFor(state.records, student.studentId)[0];
   const why = result.reasons.map((r) => reasonText(r, spanOf(state.roster.settings)));
   if (result.beyond && !beyondGroup) why.push("Likely to need more than a check-in");
-  if (missingText(result)) why.push(`No usable ${missingText(result)}`);
+  const missing = missingText(result, state.roster.has);
+  if (missing) why.push(`No usable ${missing}`);
   if (checkText(result)) why.push(checkText(result));
   return h(
     "li",
@@ -882,10 +883,12 @@ function studentGroup(title, members, { heading = "h3", open = false, note = nul
 }
 
 function fileNotices() {
-  const { issues, has } = state.roster;
+  const { issues, has, students, settings } = state.roster;
   const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
+  const early = !has.grades && students.some((s) => s.courses.length);
   return [
-    absent && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
+    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on attendance and earlier grades, and it misses more students than it will later.`)),
+    absent && !early && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
     issueList(issues),
   ];
 }
@@ -1135,6 +1138,7 @@ function studentPage(index) {
   };
 
   const daysEnrolled = student.daysEnrolled ?? settings.schoolDays;
+  const missing = missingText(result, state.roster.has);
   return [
     button("Back", () => history.back(), "link"),
     h("h1", {}, student.name),
@@ -1145,7 +1149,7 @@ function studentPage(index) {
       ? h("ul", {}, result.reasons.map((r) => h("li", {}, reasonText(r, spanOf(settings)))))
       : h("p", {}, result.level === "no_signs" ? "No warning signs in these records." : "There is not enough here to say."),
     result.beyond && h("p", {}, BEYOND),
-    missingText(result) && h("p", { className: "soft" }, `No usable ${missingText(result)} in these records.`),
+    missing && h("p", { className: "soft" }, `No usable ${missing} in these records.`),
     checkText(result) && h("p", {}, checkText(result)),
     ...result.checkMarks.map((course) => h("div", { className: "row" }, result.checkMarks.length > 1 && h("span", {}, course.name), checkButtons(student, course))),
     change && h("h2", {}, `${CHANGES[change.kind]} since ${niceDate(change.since)}`),
@@ -1154,7 +1158,7 @@ function studentPage(index) {
     needed.length > 0 && h("ul", {}, needed.map((n) => h("li", {}, n))),
     needed.length > 0 && h("p", { className: "small soft" }, `A rough estimate. It assumes graded work is spread evenly over a ${spanOf(settings)} of about ${settings.termDays ?? usualTermDays(settings.wholeYear) ?? RULESET.settings.termDays} school days. A big final exam leaves more to gain than this says.`),
     h("h2", {}, "Suggested next step"),
-    h("p", { className: "step" }, nextStep(result)),
+    h("p", { className: "step" }, nextStep(result, state.roster.has)),
     h("h2", {}, "Help given"),
     help.length ? h("ul", {}, help.map((x) => h("li", {}, `${niceDate(x.startedOn)}: ${log.HELP_KINDS[x.kind]}${x.status ? ` (${log.HELP_STATUS[x.status].toLowerCase()})` : ""}${x.note ? `. ${x.note}` : ""}`))) : h("p", { className: "soft" }, "Nothing recorded yet."),
     h("form", { onsubmit: addHelp }, h("div", { className: "fields" }, field("What", kind), statusField, field("Date", date), field("Note (optional)", note, "wide")), h("button", { type: "submit" }, "Add")),

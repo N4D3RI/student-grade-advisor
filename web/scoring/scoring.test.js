@@ -233,8 +233,8 @@ test("urgency matches a hand count", () => {
   near(at([course(50), course(90)]), -Math.log(1 - chance(-10 + 0.1875 * 20)) - Math.log(1 - chance(30 - 0.1875 * 20)));
   // A GPA of 3.0 stands for 85, or 25 above passing, and is 40% of the usual level. One failed class takes off 5.
   near(at([course(60)], { prior: { gpa: 3, failedClasses: 1 } }), -Math.log(1 - chance(0.1875 * (0.4 * 25 - 5))));
-  // Missing a quarter of the days takes 10 * 0.2 off, times the square root of the half still to come.
-  near(at([course(60)], { daysAbsent: 11.25 }), -Math.log(1 - chance(-2 * Math.sqrt(0.5))));
+  // Missing a quarter of 45 days takes 10 * 0.2 off, times 45 / 50, times the square root of the half still to come.
+  near(at([course(60)], { daysAbsent: 11.25 }), -Math.log(1 - chance(-2 * 0.9 * Math.sqrt(0.5))));
   // Last semester's average of 70 stands in for the GPA. The class itself had 80, which is half of what is usual there.
   const last = (...marks) => ({ prior: { courses: marks.map((mark, k) => course(mark, k === 0 ? "Course" : "Another")) } });
   near(at([course(60)], last(80, 60)), -Math.log(1 - chance(0.1875 * (0.4 * 10 + 20) / 2)));
@@ -244,6 +244,12 @@ test("urgency matches a hand count", () => {
   near(at([course(64), course(null)]), -Math.log(1 - chance(4)) - 0.1875 * Math.log(1 - chance(4)));
   // With no marks at all, a GPA of 2.0 (75, or 15 above passing) is all there is.
   near(at([course(null)], { prior: { gpa: 2 } }), -0.1875 * Math.log(1 - chance(15)));
+  // Last semester's average of 65 then counts for as much as the GPA, unless the class has its own mark from then.
+  const both = (...marks) => ({ prior: { gpa: 2, ...last(...marks).prior } });
+  near(at([course(null, "New")], both(80, 50)), -0.1875 * Math.log(1 - chance((15 + 5) / 2 - 5)));
+  near(at([course(null)], both(80, 50)), -0.1875 * Math.log(1 - chance((15 - 5 + 20) / 2)));
+  // Once there is a mark, the GPA alone does as well.
+  near(at([course(60, "New")], both(80, 50)), at([course(60, "New")], { prior: { gpa: 2, failedClasses: 1 } }));
 });
 
 test("last semester's marks are matched by class, and stand in for what was not given", () => {

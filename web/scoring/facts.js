@@ -290,10 +290,15 @@ export function studentFacts(student, context, settings) {
     classes: courses.map((course) => ({
       margin: course.read?.margin ?? null, check: doubtful.includes(course), last: lastTerm.marginIn(course.name), gone: restsOn(course),
     })),
-    // What is usual for the student, before this semester.
-    history: gpa === null ? lastTerm.average : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
+    // What is usual for the student from before this semester, as points above passing. null where it is not known.
+    history: {
+      gpa: gpa === null ? null : gpaPercent(gpa) - (Number.isFinite(context.passingPercent) ? context.passingPercent : 60),
+      last: lastTerm.average,
+    },
     // Share of the term still to come.
     remaining: 1 - gone,
+    // The school days an absence rate rests on, or null when nobody said.
+    daysKnown: attendance.values?.daysEnrolled ?? null,
     facts: {
       days_absent: attendance.days,
       absence_rate: attendance.rate,
