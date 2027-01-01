@@ -156,7 +156,7 @@ test("roster: last year's GPA and failed classes are read when given, and never 
   assert.match(r.issues[2], /more than one GPA. The first was used/);
   const hundred = read("ID,Course,Score,GPA\n1,Art,80,91\n2,Art,80,3");
   assert.deepEqual(hundred.students.map((s) => s.prior.gpa), [null, null]);
-  assert.match(hundred.issues[0], /GPA column goes above 5/);
+  assert.match(hundred.issues[0], /GPA column goes up to 91, so it was left out/);
   // The history reaches the scoring: a lower GPA makes the same grades more urgent.
   const { results } = score(read("ID,Course,Score,GPA,Failed Classes\n1,Art,55,3.9,0\n2,Art,55,1.2,0\n3,Art,55,1.2,2"));
   assert.ok(results[0].score < results[1].score && results[1].score < results[2].score);

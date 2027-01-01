@@ -72,15 +72,16 @@ export function namesWholeYear(found) {
 // `final` for how it ended. `now` is the key of the newest grades, when the counselor chose them, or ""
 // when they say that this semester has none yet. `stored` is for a file that goes beyond this school
 // year. Its grades are final ones, so `over` only takes those of periods that had ended by the date.
-// The others still say which classes there were, so their keys are in `listed`.
+// The others still say which classes there were, so their keys are in `listed`. For `begun` see
+// betweenSemesters().
 // Returns the keys of the newest grades, those from earlier in the same semester and last semester's.
 // A key is in `earlier` twice when it stands for two quarters. `part` is where the newest fall among
 // the `parts` of the semester, or 0 for all of it. `ended` says that the file has grades from after
-// them, so their grading period is over, and `terms` how many semesters it has grades for. For a whole
-// year, `past` says that their grading period is over by the date.
-export function planPeriods(found, { date = "", over = false, final = false, now: chosen, wholeYear = false, stored = false } = {}) {
+// them, so their grading period is over. The file has grades for that many `terms`, up to the `newest`.
+// For a whole year, `past` says that their grading period is over by the date.
+export function planPeriods(found, { date = "", over = false, final = false, now: chosen, wholeYear = false, stored = false, begun } = {}) {
   const { terms, parts, trimesters, placed, totals } = placesOf(found);
-  const when = { date, over: over && !final, chosen, ended: over || final, stored };
+  const when = { date, over: over && !final, chosen, ended: over || final, stored, begun };
   const plan = wholeYear ? planYear(placed, totals[0], terms, parts, when) : planTerm(placed, totals, terms, parts, { ...when, trimesters });
   if (!final) return plan;
   // Without a final grade, it is the average of the grading periods.
@@ -105,34 +106,36 @@ const fullestOf = (pieces) => Math.max(0, ...pieces.map((p) => p.filled));
 
 // Of the grading periods that the semester or year is made up of, those that had ended by the date, or
 // were within about two weeks of it.
-const endedBy = (pieces, date, wholeYear, parts) => {
-  const days = date ? guessSchoolDays({ recordsDate: date, wholeYear }) : null;
+const endedBy = (pieces, date, wholeYear, parts, begun) => {
+  const days = date ? guessSchoolDays({ recordsDate: date, wholeYear, begun }) : null;
   return pieces.filter((p) => p.part <= ((days ?? 0) / termLength(wholeYear)) * parts + 0.25);
 };
 
-function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, stored, trimesters }) {
+function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, stored, begun, trimesters }) {
   const day = date.slice(5);
-  const byDate = trimesters || !day ? null : day >= "08-01" ? 1 : day > "01-25" ? 2 : null;
-  const newest = Math.max(1, ...placed.filter((p) => p.filled).map((p) => p.term));
+  const open = betweenSemesters(date);
+  const byDate = trimesters || !day || (open && begun === undefined && day <= EARLY) ? null : day >= "08-01" || (open && begun === false) ? 1 : 2;
+  const withGrades = new Set(placed.filter((p) => p.filled).map((p) => p.term));
+  const newest = Math.max(0, ...withGrades);
   const picked = placed.find((p) => p.key === chosen);
-  const term = picked?.term ?? (placed.some((p) => p.term === byDate) ? byDate : newest);
+  const term = picked?.term ?? (placed.some((p) => p.term === byDate) ? byDate : newest || 1);
 
   const inTerm = (t) => {
     const all = placed.filter((p) => p.term === t);
     return { total: all.find((p) => p.part === 0), pieces: all.filter((p) => p.part > 0).sort((a, b) => a.part - b.part) };
   };
   const endOf = ({ total: whole, pieces: some }) => (whole?.filled ? whole : some.filter((p) => p.filled).at(-1))?.key ?? null;
-  const counts = { parts: parts / terms, terms: new Set(placed.filter((p) => p.filled).map((p) => p.term)).size };
+  const counts = { parts: parts / terms, terms: withGrades.size, newest, trimesters };
   const listed = over && stored ? [...placed.filter((p) => p.term === term), ...totals].map((p) => p.key) : [];
   const nothingYet = (before) => ({ now: null, earlier: [], last: endOf(inTerm(before)), final: null, part: 0, ended: false, listed, ...counts });
-  // By then the fall is over everywhere. A file with nothing newer has last semester's grades.
-  if (chosen === "" || (byDate === 2 && day > "02-10" && term === 1 && !picked && !ended)) return nothingYet(over ? term - 1 : newest);
+  // Once the fall is over, a file with nothing newer has last semester's grades.
+  if (chosen === "" || (byDate === 2 && (begun || !open) && term === 1 && !picked && !ended)) return nothingYet(over ? term - 1 : newest || 1);
   let { total, pieces } = inTerm(term);
   const fullest = fullestOf(pieces);
   // A grade for the year says little about one semester.
   const final = (total?.filled ? total : totals.find((p) => p.kind === "final" || !fullest))?.key ?? null;
   if (over && stored && !picked) {
-    pieces = endedBy(pieces, date, false, parts / terms);
+    pieces = endedBy(pieces, date, false, parts / terms, begun);
     if (!fullestOf(pieces)) return nothingYet(term - 1);
     total = undefined;
   } else if (over && fullest) {
@@ -141,13 +144,13 @@ function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, sto
   }
 
   // A few grades can be entered early or by mistake.
-  const begun = pieces.filter((p) => p.filled > fullest / 50);
+  const graded = pieces.filter((p) => p.filled > fullest / 50);
   const useTotal = total?.filled && total.filled >= 0.8 * fullest;
-  const now = picked ?? (useTotal ? total : (begun.at(-1) ?? total ?? pieces[0] ?? totals[0]));
+  const now = picked ?? (useTotal ? total : (graded.at(-1) ?? total ?? pieces[0] ?? totals[0]));
   const later = (p) => p.term === term && p.filled > 0 && (p.part > now.part || (over && p.part === 0));
   return {
     now: now?.key ?? null,
-    earlier: begun.filter((p) => p.part < now.part).map((p) => p.key),
+    earlier: graded.filter((p) => p.part < now.part).map((p) => p.key),
     last: endOf(inTerm(term - 1)),
     final,
     part: now?.part ?? 0,
@@ -181,11 +184,11 @@ function planYear(placed, year, terms, parts, { date, over, chosen, stored }) {
     pieces = pieces.filter((p) => p.part <= Math.max(1, Math.min(terms * each - 1, Math.floor(share * terms * each + 0.1))));
   }
   const fullest = fullestOf(pieces);
-  const begun = pieces.filter((p) => p.filled > fullest / 50);
+  const graded = pieces.filter((p) => p.filled > fullest / 50);
   const picked = pieces.find((p) => p.key === chosen) ?? placed.find((p) => p.key === chosen);
-  const newest = picked ?? begun.at(-1) ?? pieces[0];
+  const newest = picked ?? graded.at(-1) ?? pieces[0];
   // A grade for the year so far says more than one quarter without those before it.
-  const known = begun.filter((p) => p.part < newest?.part && p.key !== newest.key);
+  const known = graded.filter((p) => p.part < newest?.part && p.key !== newest.key);
   const now = !picked && !over && year && year.filled >= 0.8 * fullest && known.length < newest?.part - 1 ? year : (newest ?? year);
   const part = now === year ? 0 : (now?.part ?? 0);
   return {
@@ -198,13 +201,22 @@ function planYear(placed, year, terms, parts, { date, over, chosen, stored }) {
   };
 }
 
-// The semester a date falls in, such as "Fall 2026", or the school year, such as "2026-27". Most of
-// January still counts as the fall.
-export function semesterOf(date, wholeYear = false) {
+// The spring begins in the first days of January at some schools and in early February at others. In
+// between, the date alone does not say which semester it is. `begun` does: false, or about when the
+// spring began, and undefined while nobody has said.
+const [EARLY, LATE] = ["01-25", "02-10"];
+export const betweenSemesters = (date) => date !== "" && date.slice(5) <= LATE;
+export const mostlyFall = (date) => date !== "" && date.slice(5) <= EARLY;
+export const guessSpring = (date) => `${date.slice(0, 4)}-${mostlyFall(date) ? "01-03" : "01-20"}`;
+// What was known on one date about the spring holds on the other dates in it.
+export const sameSpring = (begun, date) => (begun && begun.slice(0, 4) === date.slice(0, 4) && date.slice(5) < "08-01" ? begun : undefined);
+
+// The semester a date falls in, such as "Fall 2026", or the school year, such as "2026-27".
+export function semesterOf(date, wholeYear = false, begun = !mostlyFall(date)) {
   const [year, day] = [Number(date.slice(0, 4)), date.slice(5)];
   const first = day >= "08-01" ? year : year - 1;
   if (wholeYear) return `${first}-${String(first + 1).slice(2)}`;
-  return day > "01-25" && day < "08-01" ? `Spring ${year}` : `Fall ${first}`;
+  return day >= "08-01" || (betweenSemesters(date) && !begun) ? `Fall ${first}` : `Spring ${year}`;
 }
 
 // About how many school days a final grade covers, going by the dates alone.
@@ -227,8 +239,8 @@ export function weekdaysAfter(from, to) {
 
 // How many school days of the semester have passed, going by the dates alone. A US semester has
 // about 88 and most start in late August or late January. Null in January, when one ends and
-// the next begins, unless the first or last day is known.
-export function guessSchoolDays({ recordsDate, termStarts, termEnds, wholeYear = false }) {
+// the next begins, unless the first or last day is known or whether the next has `begun`.
+export function guessSchoolDays({ recordsDate, termStarts, termEnds, wholeYear = false, begun }) {
   if (termStarts && termStarts <= recordsDate) return Math.max(1, weekdaysAfter(dayBefore(termStarts), recordsDate));
   const left = termEnds && termEnds >= recordsDate ? weekdaysAfter(recordsDate, termEnds) : null;
   const [year, date] = [recordsDate.slice(0, 4), recordsDate.slice(5)];
@@ -236,7 +248,9 @@ export function guessSchoolDays({ recordsDate, termStarts, termEnds, wholeYear =
   let passed = null;
   if (left !== null && left <= 90) passed = length - left;
   else if (date >= "08-01") passed = Math.min(88, weekdaysAfter(`${year}-08-25`, recordsDate));
-  else if (date > "01-25") passed = length - 88 + weekdaysAfter(`${year}-01-20`, recordsDate);
+  // A fall that runs into January started in September.
+  else if (begun === false && betweenSemesters(recordsDate)) passed = Math.min(88, weekdaysAfter(`${year - 1}-09-05`, recordsDate));
+  else if (begun || !mostlyFall(recordsDate)) passed = length - 88 + weekdaysAfter(begun || guessSpring(recordsDate), recordsDate);
   else if (wholeYear) passed = 88;
   return passed === null ? null : Math.min(length, Math.max(3, passed));
 }

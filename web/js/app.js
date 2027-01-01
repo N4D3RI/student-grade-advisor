@@ -4,7 +4,7 @@
 import { BEYOND, absenceText, checkText, gpaText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, settled, verdict } from "./backtest.js";
 import { CHANGES, allChanges, isFailing } from "./changes.js";
-import { EARLIER, FIELDS, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
+import { EARLIER, FIELDS, failCodesIn, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
 import { addFinals, finalsOf, helpedIn, lookBack, termsIn } from "./ended.js";
@@ -15,7 +15,7 @@ import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring } from "./roster.js";
 import { sampleFiles, sampleFinals } from "./sample.js";
-import { guessSchoolDays, semesterOf } from "./schoolyear.js";
+import { betweenSemesters, guessSchoolDays, guessSpring, mostlyFall, sameSpring, semesterOf } from "./schoolyear.js";
 import { classColumns, useClassColumns } from "./wide.js";
 import { isWorkbook, readWorkbook } from "./xlsx.js";
 import { RULESET } from "../scoring/rules.js";
@@ -75,7 +75,7 @@ function today(daysAgo = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 // Results are matched to predictions by term, so the suggested name has to change each semester.
-const termOf = (iso, wholeYear) => (wholeYear ? semesterOf(iso, true) : `${Number(iso.slice(5, 7)) >= 8 ? "Fall" : "Spring"} ${iso.slice(0, 4)}`);
+const termOf = ({ recordsDate, wholeYear, begun = true }) => semesterOf(recordsDate, wholeYear, begun);
 // What one final grade covers at this school.
 const spanOf = (settings) => (settings?.wholeYear ? "school year" : "semester");
 const niceDate = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -211,22 +211,27 @@ function check(texts, sample) {
   const recordsDate = newest && newest < today(7) ? newest : today();
   const said = gradesWholeYear(tables);
   const wholeYear = before?.wholeYear ?? said === true;
-  const same = before && (before.termEnds ? before.termEnds >= recordsDate : termOf(before.recordsDate, wholeYear) === termOf(recordsDate, wholeYear)) ? before : null;
+  // What the work file says about this semester stays. In January only the counselor may know which it is.
+  const thisTerm = (begun) => {
+    const same = before && (before.termEnds ? before.termEnds >= recordsDate : termOf({ ...before, wholeYear }) === termOf({ recordsDate, wholeYear, begun })) ? before : null;
+    return { begun, term: same?.term ?? termOf({ recordsDate, wholeYear, begun }), termStarts: same?.termStarts ?? "", termEnds: same?.termEnds ?? "", restarts: same ? restartsOf(same) : [], restartsKnown: same?.restartsKnown === true };
+  };
+  const lastDay = before?.termEnds > `${recordsDate.slice(0, 4) - 1}-11-15` ? before.termEnds : null;
+  const guess = sample && mostlyFall(recordsDate) ? false : lastDay ? lastDay < recordsDate && guessSpring(recordsDate) : undefined;
+  const begun = sameSpring(before?.begun, recordsDate) ?? (!wholeYear && betweenSemesters(recordsDate) ? guess : undefined);
   pending = {
     sample,
     tables,
+    thisTerm,
     spanOpen: said === null && before?.wholeYear === undefined,
     settings: {
-      term: same?.term ?? termOf(recordsDate, wholeYear),
       wholeYear,
-      termStarts: same?.termStarts ?? "",
-      termEnds: same?.termEnds ?? "",
       recordsDate,
       passingMark: before?.passingMark ?? 60,
       schoolDays: null,
       absentCodes: before?.absentCodes ?? {},
-      restarts: same ? restartsOf(same) : [],
-      restartsKnown: same?.restartsKnown === true,
+      failCodes: before?.failCodes ?? {},
+      ...thisTerm(begun),
     },
   };
   matchPeriods();
@@ -237,7 +242,7 @@ function check(texts, sample) {
 function matchPeriods(only = null, now = undefined) {
   const { tables, finals, settings } = pending;
   for (const table of only ? [only] : [...tables, ...(finals ?? [])]) {
-    if (only || !table.byHand) usePeriods(table, { date: settings.recordsDate, wholeYear: settings.wholeYear, over: Boolean(finals), final: Boolean(finals?.includes(table)), now });
+    if (only || !table.byHand) usePeriods(table, { date: settings.recordsDate, wholeYear: settings.wholeYear, begun: settings.begun, over: Boolean(finals), final: Boolean(finals?.includes(table)), now });
   }
 }
 
@@ -580,6 +585,7 @@ function checkPage() {
       older,
       listOnly,
       ...(table.wide ? classChoices(table, example) : []),
+      failChoices(table),
       codeChoices(table),
       rest.length > 0 && h("details", { open: mappingProblems([table], { schoolDays: 1 }, tables).length > 0 }, h("summary", {}, "Columns not found"), h("div", { className: "fields" }, rest.flatMap(chooser))),
     ];
@@ -603,6 +609,21 @@ function checkPage() {
       likely.size > 0 && list("likely", "Columns with the grades of a class", (i) => likely.has(i)),
       other && h("details", { open: !likely.size }, h("summary", {}, "Other columns"), other),
     ];
+  }
+  // Which of the codes among the grades stand for a failed class.
+  function failChoices(table) {
+    const box = h("div");
+    let shown = null;
+    updates.push(() => {
+      const codes = failCodesIn(table, settings.failCodes);
+      const now = codes.map((c) => c.code).join(" ");
+      if (now === shown) return;
+      shown = now;
+      box.replaceChildren(...(codes.length ? [choices("Count as failing", codes.map(({ code, rows, fails }) => ({ value: code, label: code, hint: plural(rows, "grade"), checked: fails })), (ticked) => {
+        settings.failCodes = { ...settings.failCodes, ...Object.fromEntries(codes.map(({ code }) => [code, ticked.includes(code)])) };
+      })] : []));
+    });
+    return box;
   }
   // In a file with a row for each absence, which codes are absences.
   function codeChoices(table) {
@@ -656,23 +677,49 @@ function checkPage() {
       ...props,
       oninput: (e) => {
         settings[key] = props.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value.trim();
-        if (key === "recordsDate") matchPeriods();
+        if (key === "recordsDate") {
+          settings.begun = sameSpring(settings.begun, settings.recordsDate);
+          matchPeriods();
+        }
         if (key === "term") pending.termByDate = false;
         refresh();
       },
     });
   // Until the counselor names the term, its name follows the date and what a final grade covers.
-  pending.termByDate ??= settings.term === termOf(settings.recordsDate, settings.wholeYear);
+  pending.termByDate ??= settings.term === termOf(settings);
   const term = input("term", { type: "text", maxLength: 60 });
   updates.push(() => {
-    if (pending.termByDate && settings.recordsDate) settings.term = term.value = termOf(settings.recordsDate, settings.wholeYear);
+    if (pending.termByDate && settings.recordsDate) settings.term = term.value = termOf(settings);
+  });
+  // Draws the page again after an answer. A question at the top goes away with it, and the focus with that.
+  const again = (id) => {
+    const keepPlace = document.activeElement?.id === id;
+    show({ page: "check" }, { push: false, keepPlace });
+    if (keepPlace) $(id).focus();
+  };
+  // Between the semesters the date alone does not say which one the records are from.
+  const useBegun = (yes) => {
+    const begun = yes && guessSpring(settings.recordsDate);
+    Object.assign(settings, pending.thisTerm?.(begun) ?? { begun });
+    Object.assign(pending, { termByDate: undefined, starts: undefined, startEntered: false, before: undefined, entered: false });
+    matchPeriods();
+    again("begun");
+  };
+  const onlyFall = () => tables.some((t) => t.periods?.newest === 1);
+  const unclear = () => !closing && !settings.wholeYear && betweenSemesters(settings.recordsDate) && (settings.begun !== undefined || mostlyFall(settings.recordsDate) || onlyFall()) && !tables.some((t) => t.periods?.trimesters);
+  const spring = select({ id: "begun", onchange: (e) => useBegun({ yes: true, no: false }[e.target.value]) }, [["", "Choose"], ["yes", finals ? "Had begun" : "Has begun"], ["no", finals ? "Had not begun yet" : "Has not begun yet"]]);
+  const springField = field("The spring semester", spring);
+  const springOpen = h("div", { className: "notice" }, h("p", {}, h("strong", {}, finals ? "Had the spring semester begun by then? " : "Has the spring semester begun? "), "Some schools start it in the first days of January and others up to five weeks later. It decides which grades count as last semester's."), h("div", { className: "row" }, button(finals ? "It had begun" : "It has begun", () => useBegun(true)), button("Not yet", () => useBegun(false))));
+  updates.push(() => {
+    springField.hidden = !unclear();
+    springOpen.hidden = springField.hidden || settings.begun !== undefined;
+    spring.value = settings.begun === undefined ? "" : settings.begun ? "yes" : "no";
   });
   const useSpan = (wholeYear) => {
     settings.wholeYear = wholeYear;
     pending.spanOpen = false;
     matchPeriods();
-    show({ page: "check" }, { push: false, keepPlace: true });
-    $("span").focus();
+    again("span");
   };
   const span = select({ id: "span", onchange: (e) => useSpan(e.target.value === "year") }, [["semester", "A semester"], ["year", "The whole school year"]], settings.wholeYear ? "year" : "semester");
   // A list of absences often goes back to August, or further.
@@ -728,6 +775,7 @@ function checkPage() {
       const problems = mappingProblems(tables, settings);
       if (!settings.recordsDate) problems.push("Enter the date the records are from.");
       if (!settings.term) problems.push("Enter a name for the semester or school year.");
+      if (!springOpen.hidden) problems.push(finals ? "Say whether the spring semester had begun." : "Say whether the spring semester has begun.");
       if (!firstDayField.hidden && !(settings.termStarts && settings.termStarts <= settings.recordsDate)) problems.push(`Enter the first day of the ${spanOf(settings)}, so that absences from before it are left out.`);
       if (restartsOf(settings).at(-1) > settings.recordsDate) problems.push("Grades cannot have started over after the date of these records.");
       for (const t of finals ?? []) if (t.mapping.studentId < 0 || t.mapping.grade < 0) problems.push(`${t.name}: choose the student ID and the final grade.`);
@@ -783,6 +831,7 @@ function checkPage() {
   return [
     h("h1", {}, "Check that this is right"),
     h("p", {}, "These columns were matched for you. Change any that are wrong."),
+    springOpen,
     pending.spanOpen && h("div", { className: "notice" }, h("p", {}, h("strong", {}, "Does a final grade cover a semester or the whole year? "), "These files do not say, and it decides whether grades from the fall still count in spring."), h("div", { className: "row" }, [["A semester", false], ["The whole school year", true]].map(([text, wholeYear]) => button(text, () => useSpan(wholeYear))))),
     ...columns.flat(),
     !closing && h("h2", {}, "About these records"),
@@ -792,6 +841,7 @@ function checkPage() {
       field(finals ? "The first files are from" : "Records are from", input("recordsDate", { type: "date" })),
       field("Lowest passing grade (%)", input("passingMark", { type: "number", min: 1, max: 100 })),
       field("A final grade covers", span),
+      springField,
       !finals && field("Semester or school year", term),
       firstDayField,
       field("Last day of it (optional)", input("termEnds", { type: "date" })),
@@ -874,7 +924,7 @@ const entries = () => state.roster.students.map((student, index) => ({ student, 
 function studentRow({ student, index, result, seenOn }, { changeOnly = false } = {}) {
   const change = state.changes.byStudent.get(student.studentId);
   const last = log.helpFor(state.records, student.studentId)[0];
-  const why = result.reasons.map((r) => reasonText(r, spanOf(state.roster.settings)));
+  const why = result.reasons.map((r) => reasonText(r, spanOf(state.roster.settings), state.roster.settings.gpaOutOf100));
   const missing = missingText(result, state.roster.has);
   if (missing) why.push(`No usable ${missing}`);
   if (checkText(result)) why.push(checkText(result));
@@ -1006,7 +1056,10 @@ function endedSection() {
   const { term: now } = state.roster.settings;
   const openFinals = (term, finals) => {
     const last = records.findLast((r) => r.type === "prediction" && r.term === term);
-    pending = { sample: state.sample, tables: [], finals, closing: term, settings: { term, termStarts: "", termEnds: last.outcomeDue ?? "", recordsDate: last.recordsDate, passingMark: last.inputs.passingPercent, wholeYear: last.inputs.wholeYear === true, schoolDays: null } };
+    const { recordsDate, inputs } = last;
+    // In January a semester with many days behind it is the fall.
+    const begun = betweenSemesters(recordsDate) && inputs.schoolDaysElapsed ? inputs.schoolDaysElapsed <= 44 && guessSpring(recordsDate) : undefined;
+    pending = { sample: state.sample, tables: [], finals, closing: term, settings: { term, termStarts: "", termEnds: last.outcomeDue ?? "", recordsDate, begun, passingMark: inputs.passingPercent, wholeYear: inputs.wholeYear === true, schoolDays: null, failCodes: state.roster.settings.failCodes ?? {} } };
     matchPeriods();
     show({ page: "check" });
   };
@@ -1184,7 +1237,7 @@ function studentPage(index) {
     trialNotice(),
     h("h2", {}, "Why"),
     result.reasons.length
-      ? h("ul", {}, result.reasons.map((r) => h("li", {}, reasonText(r, spanOf(settings)))))
+      ? h("ul", {}, result.reasons.map((r) => h("li", {}, reasonText(r, spanOf(settings), settings.gpaOutOf100))))
       : h("p", {}, result.level === "no_signs" ? "No warning signs in these records." : "There is not enough here to say."),
     result.beyond && h("p", {}, BEYOND),
     missing && h("p", { className: "soft" }, `No usable ${missing} in these records.`),
@@ -1212,7 +1265,7 @@ function studentPage(index) {
     h("h2", {}, "Records"),
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
     student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), earlierNote(c), markText(c.mark)))))),
-    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${gpaText(student.prior.gpa)}`),
+    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${gpaText(student.prior.gpa, settings.gpaOutOf100)}`),
     prior?.attendanceRate != null && h("p", { className: "after" }, `Attendance before this ${spanOf(settings)}: ${Math.round(prior.attendanceRate * 1000) / 10}%`),
     lastGrades.length > 0 && h("p", { className: "after" }, `Grades last ${spanOf(settings)}: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
     prior?.failedEarlier > 0 && h("p", { className: "after" }, `Classes failed before last ${spanOf(settings)}: ${prior.failedEarlier}`),

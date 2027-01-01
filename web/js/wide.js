@@ -1,7 +1,7 @@
 // Files with one row for each student and a column for each class, such as "Algebra 1" and "English 9".
 // They are turned into a row for each class, so that the rest of the website reads them like any other.
 
-import { NOT_GRADED, NO_GRADE, cell, isGrade, isLetter, isPercent, plain } from "./cells.js";
+import { FAILED, NOT_GRADED, cell, isCode, isGrade, isLetter, isPercent, plain } from "./cells.js";
 import { periodOf } from "./schoolyear.js";
 
 const GRADE_WORDS = "current|grades?|marks?|percent|percentage|pct|scores?|avg|average|letter";
@@ -50,7 +50,7 @@ const namesFor = (headers, i) => headers.findIndex((h, k) => k !== i && namesCla
 // class, "maybe" when they are too few or too low to say so alone, or null.
 function kindOf(values) {
   const graded = values.filter(isGrade);
-  if (!graded.length || values.filter((v) => isGrade(v) || NOT_GRADED.has(v.toUpperCase()) || NO_GRADE.has(v.toUpperCase())).length < 0.8 * values.length) return null;
+  if (!graded.length || values.filter((v) => isGrade(v) || isCode(v)).length < 0.8 * values.length) return null;
   const numbers = graded.filter(isPercent).map(parseFloat).filter((n) => n > 0).sort((a, b) => a - b);
   const letters = new Set(graded.filter(isLetter).map((v) => v[0].toUpperCase()).filter((v) => v <= "D"));
   if (numbers.length < graded.filter(isLetter).length) return letters.size >= (values.length < 10 ? 1 : 2) ? "letter" : "maybe";
@@ -87,7 +87,7 @@ export function hasClassColumns(table, columns) {
 }
 
 // The grade in a row, when a class has a percent column and a letter column.
-const best = (values) => values.find((v) => isPercent(v) && parseFloat(v) > 0) ?? values.find((v) => isLetter(v) || NOT_GRADED.has(v.toUpperCase())) ?? values[0] ?? "";
+const best = (values) => values.find((v) => isPercent(v) && parseFloat(v) > 0) ?? values.find((v) => isLetter(v) || [NOT_GRADED, FAILED].some((codes) => codes.has(v.toUpperCase()))) ?? values[0] ?? "";
 
 // Reads the given columns as one class each. Without columns, the file goes back to how it was opened.
 export function useClassColumns(table, columns) {
