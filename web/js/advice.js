@@ -22,7 +22,7 @@ const WORDING = {
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   failed_last_term: (v, span) => (v.classes ? `Was failing ${classes(v.classes.length)} in last ${span}'s records: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last ${span}`),
-  low_start: (v, span) => `Before this ${span}: ${gpaText(v.gpa)} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
+  low_start: (v, span) => `Before this ${span}: ${gpaText(v.gpa)} GPA${v.attendanceRate === undefined ? "" : ` and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`}`,
 };
 
 // `span` is what a final grade covers, a semester or a school year.

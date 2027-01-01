@@ -26,7 +26,7 @@ export function validateRuleset(ruleset) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   const { urgency: u } = ruleset.settings;
-  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "gradeLevel", "lastAbsence", "lastAbsenceMax", "failedEarlier", "failedEarlierMax", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
+  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "gradeLevel", "lastAbsence", "lastAbsenceMax", "failedEarlier", "failedEarlierMax", "usualClasses", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
     if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
   for (const key of ["settle", "hardClassSteady", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
@@ -112,18 +112,21 @@ function correctionOf({ gradeLevel, absent, failedEarlier }, u) {
  * that class last semester, and never higher. It counts for less as the term
  * goes on, because a class still without a mark then is probably not one that
  * gets graded. That is its weight. Several such classes all rest on the same
- * guess, so they don't add up like classes with a mark: four count for two.
+ * guess, so they don't add up like classes with a mark: four count for two. A
+ * student whose classes nobody listed is taken to have the usual number of them.
  *
  * Where marks started over and the ones from before are not known, a mark only
  * rests on the days since then. It is treated like a mark that early in a term.
  *
  * null when there is neither a mark nor any history to go on.
  */
-function outlook({ classes, remaining, facts, history, daysKnown }, u) {
+function outlook({ classes: listed, remaining, facts, history, daysKnown }, u) {
+  const classes = listed.length > 0 ? listed
+    : Array.from({ length: u.usualClasses }, () => ({ margin: null, check: false, last: null, past: null, gone: 1 - remaining }));
   const mean = (list) => (list.length === 0 ? null : list.reduce((sum, margin) => sum + margin, 0) / list.length);
   const average = mean(classes.filter(({ margin, check }) => margin !== null && !check).map(({ margin }) => margin));
   const before = mean([history.gpa, history.last].filter((level) => level !== null));
-  if (classes.length === 0 || (average === null && before === null)) return null;
+  if (average === null && before === null) return null;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
   const more = correctionOf(history, u);
   const usualFrom = (past) => {

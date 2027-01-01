@@ -14,11 +14,12 @@
 const SEATTLE = "https://www.seattleschools.org/wp-content/uploads/2021/07/9th-Grade-On-Track-Goal-EWIS-Research-Report.pdf";
 const AIR = "https://www.air.org/sites/default/files/2021-06/District-Guide-for-Creating-Indicators-for-Early-Warning-Systems-2016.pdf";
 const PITTSBURGH = "https://files.eric.ed.gov/fulltext/ED614901.pdf";
+const US_TRANSCRIPTS = "https://www.nlsinfo.org/content/cohorts/nlsy97";
 const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Key-Findings-MG-Final.pdf";
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "13",
+  version: "14",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -97,6 +98,9 @@ export const RULESET = {
       // schools with semesters, close to 0 at those with one grade a year.
       failedEarlier: 1,
       failedEarlierMax: 4, // and no more than this many are counted
+      // For a student whose classes are not in the files: the median in the US high
+      // school transcripts.
+      usualClasses: 6,
       // Classes without a mark count for their number to this power: four for two,
       // nine for three. In the US college records, students with 3 to 8 classes
       // who were equally likely to fail each one failed something equally often,
@@ -245,6 +249,24 @@ export const RULESET = {
         kind: "research",
         url: CHICAGO,
         note: "Eighth graders with a GPA below 2.0 and attendance below 95% had less than an even chance of being on track in ninth grade. Older grades were not studied.",
+      },
+    },
+    {
+      id: "low_gpa",
+      code: "low_start",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [
+        { fact: "prior_gpa", op: "below", value: 2 },
+        // Guess: once half of the classes have a mark, those say more. In the Chinese
+        // records a low GPA still mattered with a third of them, and hardly with half.
+        { fact: "marked_share", op: "below", value: 0.5 },
+      ],
+      basis: {
+        kind: "research",
+        url: US_TRANSCRIPTS,
+        note: "On US high school transcripts 41% of the students with a GPA below 2.0 who had failed nothing the semester before went on to fail a class, against 27% of all students. With nothing but the GPA known it was 63%. Last year's attendance made little difference next to it.",
       },
     },
   ],

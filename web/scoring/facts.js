@@ -16,6 +16,7 @@ export const FACTS = Object.freeze([
   "prior_gpa",
   "prior_attendance_rate",
   "prior_failed_classes",
+  "marked_share",
 ]);
 
 // E is a failing mark in some districts, Seattle among them.
@@ -348,6 +349,8 @@ export function studentFacts(student, context, settings) {
       prior_gpa: known(gpa),
       prior_attendance_rate: known(priorRate),
       prior_failed_classes: known(failedBefore.failedClasses),
+      // The share of this semester's classes that have a mark, 0 when no class is known.
+      marked_share: exactly(courses.length > 0 ? courses.filter(({ read }) => read).length / courses.length : 0),
     },
     // What the counselor is shown as the evidence for each fact.
     evidence: {
