@@ -4,7 +4,7 @@
 
 import { chanceOfFailing, learn, tryOut } from "../scoring/learn.js";
 import { RULESET } from "../scoring/rules.js";
-import { outlookOf } from "../scoring/score.js";
+import { outlookOf, withClasses } from "../scoring/score.js";
 import { finalMarks } from "./backtest.js";
 import { isFailing } from "./changes.js";
 import { aroundMiddle, finalsOf, termsIn } from "./ended.js";
@@ -22,10 +22,13 @@ export const setOf = ({ students, settings }) => ({ students: students.map(forSc
 // failed one.
 export function pastSemester(sets, finals) {
   const ended = finalMarks(finals);
-  const cases = sets.flatMap(({ students, context }) => students.flatMap((s) => {
-    const [classes, marks] = [outlookOf(s, context, RULESET), ended.get(s.studentId)];
-    return classes && marks ? [{ classes, failed: marks.some((mark) => isFailing(mark, context.passingPercent)) }] : [];
-  }));
+  const cases = sets.flatMap(({ students, context }) => {
+    const known = withClasses(students, context);
+    return students.flatMap((s) => {
+      const [classes, marks] = [outlookOf(s, known, RULESET), ended.get(s.studentId)];
+      return classes && marks ? [{ classes, failed: marks.some((mark) => isFailing(mark, context.passingPercent)) }] : [];
+    });
+  });
   const { context: { recordsDate }, wholeYear } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a));
   return { name: semesterOf(recordsDate, wholeYear), recordsDate, wholeYear, cases };
 }
@@ -69,6 +72,7 @@ export const isUsed = (learned, settings) => learned?.used === true && suits(lea
 // How many of these students to expect to fail a class.
 export function expectedToFail(roster, learned) {
   const { students, context } = setOf(roster);
-  const known = students.map((s) => outlookOf(s, context, RULESET)).filter(Boolean);
-  return Math.round(known.reduce((sum, classes) => sum + chanceOfFailing(classes, learned), 0));
+  const known = withClasses(students, context);
+  const outlooks = students.map((s) => outlookOf(s, known, RULESET)).filter(Boolean);
+  return Math.round(outlooks.reduce((sum, classes) => sum + chanceOfFailing(classes, learned), 0));
 }

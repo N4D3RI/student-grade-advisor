@@ -17,7 +17,7 @@ const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Ke
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "11",
+  version: "12",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -82,6 +82,18 @@ export const RULESET = {
       sameClass: 0.5,
       failedClass: 5, // off the usual level for each class failed last semester
       failedClassMax: 2, // and no more than this many are counted
+      // Classes without a mark count for their number to this power: four for two,
+      // nine for three. In the US college records, students with 3 to 8 classes
+      // who were equally likely to fail each one failed something equally often,
+      // which asks for 0. In the Chinese records more classes meant more risk,
+      // and 0.5 did best.
+      noMarkPower: 0.5,
+      // Off a class without a mark, for a class that e times as many students as
+      // usual failed last semester. It was set on the same records, where 6 did
+      // nearly as well. A few failed classes are added to both counts, so that
+      // one or two in a small class say little.
+      hardClass: 8,
+      hardClassSteady: 2,
       // Off every mark if all days were missed, less as the term ends: 7 at
       // midterm. Measured there in Brazil: 4 to 11.
       absence: 10,
