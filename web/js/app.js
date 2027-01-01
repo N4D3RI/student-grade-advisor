@@ -1,7 +1,7 @@
 // The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
-import { BEYOND, absenceText, checkText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
+import { BEYOND, absenceText, checkText, gpaText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
 import { backtest, backtestText, settled, verdict } from "./backtest.js";
 import { CHANGES, allChanges, isFailing } from "./changes.js";
 import { EARLIER, FIELDS, gradesWholeYear, hasSemesters, mappingProblems, needsSchoolDays, readTable, readTables, usePeriods } from "./columns.js";
@@ -477,7 +477,7 @@ function testedPage() {
     ...learnedSection(learned, { semesters, own }),
     // Totals about a handful of students can say too much about one of them.
     r.students >= 30 && h("h2", {}, "Share the totals"),
-    r.students >= 30 && h("p", {}, "This list has never been tested at a US high school. If you pass these totals on to the people who maintain it, they can see whether it works at a school like yours. This is all there is in them:"),
+    r.students >= 30 && h("p", {}, "This list has not been tested at a US high school once there are grades. If you pass these totals on to the people who maintain it, they can see whether it works at a school like yours. This is all there is in them:"),
     r.students >= 30 && h("pre", {}, text),
     r.students >= 30 && h("div", { className: "row" }, button("Copy totals", copy, "main")),
   ];
@@ -789,7 +789,7 @@ function checkPage() {
 
 const trialNotice = () =>
   state.scorer.status !== "active" &&
-  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, but have not been tested at a US high school, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, and for the first day of a semester on transcripts from US high schools. They have not been tested at a US school once there are grades, and some cutoffs are judgment calls. The next steps are placeholders. Do not rely on this list for real students yet."));
 
 // Schools that grade by quarter start grades over partway through the semester. Taking a few days of
 // grades for the whole semester would put the wrong students first, so the counselor is told or asked.
@@ -889,9 +889,9 @@ function studentGroup(title, members, { heading = "h3", open = false, note = nul
 function fileNotices() {
   const { issues, has, students, settings } = state.roster;
   const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
-  const early = !has.grades && students.some((s) => s.courses.length);
+  const early = !has.grades && (!has.attendance || students.some((s) => s.courses.length));
   return [
-    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on attendance and earlier grades, and it misses more students than it will later. In tests on US college records it also placed Black and international students too low, so go by what you and their teachers know as well.`)),
+    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on earlier grades and attendance, and it misses more students than it will later. In tests on US high school and college records it also placed Black, Hispanic and international students and those in bilingual programs too low, so go by what you and their teachers know as well.`)),
     absent && !early && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
     issueList(issues),
   ];
@@ -1100,7 +1100,8 @@ function studentPage(index) {
   const change = state.changes.byStudent.get(studentId);
   const needed = neededToPass(result);
   const outcome = log.outcomeFor(state.records, studentId, term);
-  const lastGrades = prediction?.inputs.prior?.courses ?? [];
+  const prior = prediction?.inputs.prior;
+  const lastGrades = prior?.courses ?? [];
 
   const kind = select({ onchange: () => (statusField.hidden = kind.value === "none") }, Object.entries(log.HELP_KINDS));
   const status = select({}, Object.entries(log.HELP_STATUS));
@@ -1176,7 +1177,8 @@ function studentPage(index) {
     h("h2", {}, "Records"),
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
     student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), earlierNote(c), markText(c.mark)))))),
-    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${student.prior.gpa}`),
+    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${gpaText(student.prior.gpa)}`),
+    prior?.attendanceRate != null && h("p", { className: "after" }, `Attendance before this ${spanOf(settings)}: ${Math.round(prior.attendanceRate * 1000) / 10}%`),
     lastGrades.length > 0 && h("p", { className: "after" }, `Grades last ${spanOf(settings)}: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
     h("h2", {}, "How the term ended"),
     h("p", { className: "soft" }, `This is filled in for every student when you open final grades under ${resultsTitle(settings)}. You can also enter it here.`),

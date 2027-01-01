@@ -162,6 +162,27 @@ test("roster: last year's GPA and failed classes are read when given, and never 
   assert.ok(results[0].score < results[1].score && results[1].score < results[2].score);
 });
 
+test("roster: last year's attendance is never taken for this year's", () => {
+  const rates = (csv) => read(["ID,Course,Score\n1,Art,80\n2,Art,80", csv]).students.map((s) => s.prior.attendanceRate);
+  assert.deepEqual(rates("ID,Prior Year Attendance %\n1,91.5\n2,100%"), [0.915, 1]);
+  assert.deepEqual(rates("ID,Attendance Rate Last Year\n1,0.9\n2,"), [0.9, null]);
+  // A school year has 176 days here.
+  assert.deepEqual(rates("ID,Last Year Total Absences\n1,44\n2,0"), [0.75, 1]);
+  const both = read("ID,Previous School Year Days Absent,Days Absent,Days Enrolled\n1,22,3,60\n2,x,0,60\n3,200,0,60");
+  assert.deepEqual(both.students.map((s) => [s.prior.attendanceRate, s.daysAbsent]), [[0.875, 3], [null, 0], [null, 0]]);
+  assert.equal(both.issues.filter((i) => /attendance last year/.test(i)).length, 2);
+  // It reaches the scoring: the same grades are more urgent after a year with many absences.
+  const { results } = score(read("ID,Course,Score,GPA,Attendance Last Year\n1,Art,55,2.5,98\n2,Art,55,2.5,75"));
+  assert.ok(results[1].score > results[0].score);
+  // And a low start says both, the GPA always with a decimal.
+  const start = score(read("ID,Course,Score,GPA,Attendance Last Year\n1,Art,,1,91\n2,Art,,1.666,85.25", { ...SETTINGS, schoolDays: 1 })).results;
+  assert.deepEqual(start.map((x) => x.reasons.map((r) => reasonText(r))), [["Before this semester: 1.0 GPA and 91% attendance"], ["Before this semester: 1.67 GPA and 85.3% attendance"]]);
+  // That is all there is on a first day, also in January, when the date alone does not tell. A file with nothing at all is still refused.
+  const first = read("ID,GPA,Attendance Last Year\n1,1.5,91", { ...SETTINGS, recordsDate: "2027-01-06", termEnds: "" });
+  assert.deepEqual([first.settings.schoolDays, score(first).results[0].level], [1, "some_signs"]);
+  assert.throws(() => read("ID,Course,Score,GPA\n1,Art,,\n2,Art,,"), /No grades or attendance could be read/);
+});
+
 test("roster: last semester's grades can be a column, or a file of their own", () => {
   const r = read("ID,Course,Score,Last Semester Grade\n1,Art,80,55\n1,Math,W,F\n1,Band,,\n2,Art,90,abc");
   const course = (name, mark) => ({ name, mark });
@@ -480,6 +501,29 @@ test("records: last term's records count this term, unless they are old or the f
   log.addOutcome(records, { studentId: "1", term: "Fall", termEnds: "2027-01-22", result: "passed_all", coursesFailed: 0, coursesTaken: null });
   assert.equal(prior(first).failedClasses, 0, "the recorded result settles how many were failed");
   assert.equal(prior(spring("2027-02-01", [",Classes Failed", ",2"])).failedClasses, 2);
+});
+
+test("records: attendance and failed classes from earlier terms carry over", () => {
+  const records = [];
+  const open = (term, recordsDate, days) => {
+    const roster = read(`ID,Course,Score,Days Absent,Days Enrolled\n1,Art,70,${days},80\n2,Art,70,0,80`, { ...SETTINGS, term, termEnds: "", recordsDate });
+    log.addPredictions(records, log.forThisTerm(roster, records), score(roster));
+    return log.forThisTerm(roster, records).students.map((s) => [s.prior.attendanceRate, s.prior.failedEarlier]);
+  };
+  const ended = (term, coursesFailed) => log.addOutcome(records, { studentId: "1", term, termEnds: "", result: coursesFailed ? "failed_any" : "passed_all", coursesFailed, coursesTaken: 6 });
+  const unknown = [null, undefined];
+  assert.deepEqual(open("Fall 2026", "2027-01-15", 20), [unknown, unknown]);
+  ended("Fall 2026", 1);
+  assert.deepEqual(open("Spring 2027", "2027-02-10", 0), [[0.75, undefined], [1, undefined]], "one term back is last semester, not earlier");
+  open("Spring 2027", "2027-05-20", 4);
+  ended("Spring 2027", 1);
+  ended("Spring 2027", 3);
+  assert.deepEqual(open("Fall 2027", "2027-09-10", 0), [[0.95, 1], [1, undefined]]);
+  assert.deepEqual(open("Fall 2027", "2028-01-14", 0), [[0.95, 1], [1, undefined]], "for the whole term");
+  ended("Fall 2027", null);
+  assert.deepEqual(open("Spring 2028", "2028-02-10", 0), [[1, 4], [1, undefined]], "the corrected result counts, and only that");
+  const filed = read("ID,Course,Score,Attendance Last Year\n1,Art,70,60", { ...SETTINGS, term: "Spring 2028", termEnds: "", recordsDate: "2028-02-10" });
+  assert.equal(log.forThisTerm(filed, records).students[0].prior.attendanceRate, 0.6, "what a file says comes first");
 });
 
 // Ten students with five classes, and one record for each student from an earlier file.

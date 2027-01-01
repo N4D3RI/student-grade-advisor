@@ -5,6 +5,8 @@
 
 const classes = (n) => `${n} ${n === 1 ? "class" : "classes"}`;
 export const markText = (mark) => (mark === null ? "No grade" : typeof mark === "number" ? `${mark}%` : mark);
+// A GPA always shows a decimal, and no more than two: 2.0, 2.3, 2.33.
+export const gpaText = (gpa) => String(Math.round(gpa * 100) / 100).replace(/^\d+$/, "$&.0");
 // Where grades start over each quarter, the mark is the semester so far, and `periods` has its parts.
 const classText = ({ name, mark, periods }) => `${name} (${markText(mark)}${periods?.some((p) => p !== mark) ? `, from ${periods.map(markText).join(" and ")}` : ""})`;
 const list = (courses) => courses.map(classText).join(", ");
@@ -20,7 +22,7 @@ const WORDING = {
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   failed_last_term: (v, span) => (v.classes ? `Was failing ${classes(v.classes.length)} in last ${span}'s records: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last ${span}`),
-  low_start: (v) => `Last year: ${v.gpa} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
+  low_start: (v, span) => `Before this ${span}: ${gpaText(v.gpa)} GPA and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`,
 };
 
 // `span` is what a final grade covers, a semester or a school year.

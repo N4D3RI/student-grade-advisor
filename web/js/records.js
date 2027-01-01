@@ -4,7 +4,7 @@
 
 import { FileProblem } from "./csv.js";
 import { earlierMarks, marksIn, periodDays, restartsOf } from "./periods.js";
-import { forScoring } from "./roster.js";
+import { absenceRate, forScoring } from "./roster.js";
 
 export const FORMAT = "student-grade-advisor-work";
 // Version 1 repeated the rules in every prediction, which made files too large to open again.
@@ -91,6 +91,23 @@ export function lastTermIn(records, { term, recordsDate }) {
   return newest;
 }
 
+// How many classes each student failed in the terms before the last one, for those with a result.
+function failedBefore(records, lastTerm) {
+  const newest = new Map(); // the date of the newest records in each term
+  for (const r of records) if (r.type === "prediction" && !(newest.get(r.term) > r.recordsDate)) newest.set(r.term, r.recordsDate);
+  const failed = new Map();
+  for (const r of records) {
+    const last = lastTerm.get(r.studentId);
+    if (r.type !== "outcome" || !last || !(newest.get(r.term) < newest.get(last.term))) continue;
+    if (!failed.has(r.studentId)) failed.set(r.studentId, new Map());
+    failed.get(r.studentId).set(r.term, r.coursesFailed); // the newest answer comes last
+  }
+  return (studentId) => {
+    const known = [...(failed.get(studentId)?.values() ?? [])].filter((n) => n !== null);
+    return known.length ? known.reduce((sum, n) => sum + n, 0) : null;
+  };
+}
+
 // Each student's last records from before these, in the same term.
 export function lastBefore(records, { term, recordsDate }) {
   const last = new Map();
@@ -108,6 +125,7 @@ export function lastBefore(records, { term, recordsDate }) {
 export function forThisTerm(roster, records) {
   const checks = checksIn(records, roster.settings.term);
   const lastTerm = lastTermIn(records, roster.settings);
+  const failedEarlier = failedBefore(records, lastTerm);
   const earlierOf = earlierMarks(records, roster.settings);
   const inFiles = roster.students.some((s) => s.courses.some((c) => c.earlier));
   const checked = (studentId) => (course) => {
@@ -119,8 +137,12 @@ export function forThisTerm(roster, records) {
     const last = lastTerm.get(studentId);
     if (!last) return prior;
     const outcome = outcomeFor(records, studentId, last.term);
+    const missed = absenceRate(last.inputs, last.inputs.schoolDaysElapsed);
+    const before = failedEarlier(studentId);
     return {
       ...prior,
+      ...(before !== null && { failedEarlier: before }),
+      attendanceRate: prior.attendanceRate ?? (missed === null ? null : Number((1 - missed).toFixed(4))),
       failedClasses: prior.failedClasses ?? outcome?.coursesFailed ?? null,
       courses: prior.courses?.length ? prior.courses : (outcome?.courses ?? marksIn(last.inputs).filter((c) => c.mark !== null)),
     };
