@@ -4,7 +4,7 @@
 import { RULESET } from "../scoring/rules.js";
 import { scoreAll } from "../scoring/score.js";
 import { backtest } from "./backtest.js";
-import { isFailing } from "./changes.js";
+import { isFailing } from "./cells.js";
 import { usualTermDays } from "./periods.js";
 import { addOutcome } from "./records.js";
 import { weekdaysAfter } from "./schoolyear.js";

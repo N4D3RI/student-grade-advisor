@@ -184,12 +184,13 @@ China is 1,386 students at a high school in
 Ningbo, set aside while the settings were chosen. The August to October row is
 1,120 of its seniors (387 to 733 for each passing mark), from both halves of the
 records. Results are averaged over passing marks of 60, 65, 70 and 75, to stand
-for schools where fewer or more students fail. Students are in order of `score`,
+for schools where fewer or more students fail. At midterm on average
+half of them failed a class. Students are in order of `score`,
 without the kept places described below. Portugal is 662 students at two
 high schools. Brazil is about 23,600 students at Rio de Janeiro's city schools,
 most of them in ninth grade, also set aside beforehand. There the question is who
 averages a failing mark over the two quarters of a semester in one of three
-subjects. The results for China and Portugal are from version 6. Later versions
+subjects, and 47% did in the first semester. The results for China and Portugal are from version 6. Later versions
 give the same ones to 0.1 points, because they only change what happens where marks
 start over, what is usual in a class without a mark, and who comes first, which is
 not by `score` [since version 11](#who-comes-first). Before the first mark,

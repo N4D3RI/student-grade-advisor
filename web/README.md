@@ -12,7 +12,17 @@ npm start      # http://localhost:8000, needs Python 3
 npm test       # needs Node 22, installs nothing
 ```
 
-It is a plain static site with no build step and no dependencies, so any static host can serve it. Choose "Try it with made-up students", or open the files in [samples](samples/).
+It is a plain static site without dependencies, so any static host can serve it as it is. Choose "Try it with made-up students", or open the files in [samples](samples/).
+
+A school without a web server can use one file instead:
+
+```bash
+npm run build  # writes dist/student-grade-advisor.html
+```
+
+It opens with a double click from a computer or a shared folder and works without the internet. It is the same site with the same rule against contacting a server, and the browser runs only the script whose fingerprint (SHA-256) stands in the file.
+
+"How it works, and how far to trust it" on the first page is one printed page for a principal or a family: what the list does, how often it was right in tests, where it is wrong, and how a school can try it on its own past. On paper the week's page leaves out everything that is there to be clicked.
 
 ## Files it reads
 
@@ -69,6 +79,8 @@ Everything can be done with the keyboard. After an answer the focus stays where 
 | `js/periods.js` | Notice when grades started over, and find what each class stood at before |
 | `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
 | `js/changes.js` | Compare with earlier records: newly failing, slipping, improving |
+| `js/about.js` | The page for a principal or a family |
+| `build.js` | Write the site into one file |
 | `js/lock.js` | The password for the work file |
 | `js/results.js` | F grades and absences before and after help |
 | `js/backtest.js` | How the list would have done on a semester that is over |

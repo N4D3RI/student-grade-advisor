@@ -22,6 +22,9 @@ mlruns/
 # Secrets. The Nebius API key lives here and must never reach the repository.
 .env
 
+# The website in one file, from `npm run build`
+web/dist/
+
 # Python
 __pycache__/
 *.py[cod]

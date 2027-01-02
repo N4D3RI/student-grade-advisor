@@ -2,8 +2,8 @@
 // The cutoffs below are judgment calls. They label a change. They never affect scoring. On real records
 // (see README.md) nearly the same share under each label went on to fail with 3 or 8 points instead of 5.
 
-import { readMark } from "../scoring/facts.js";
 import { markText } from "./advice.js";
+import { isFailing } from "./cells.js";
 import { marksIn } from "./periods.js";
 import { lastBefore } from "./records.js";
 
@@ -19,7 +19,6 @@ export const CHANGES = { newly_failing: "Newly failing", slipping: "Slipping", i
 export const STILL_FAILING = "A class that rose and is still failing usually needs more than that rise.";
 
 const LETTERS = ["F", "D-", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"];
-export const isFailing = (mark, passingPercent) => readMark(mark, passingPercent, 0) === "failing";
 export const daysOf = (s) => s.daysEnrolled ?? s.schoolDaysElapsed;
 
 const comfortable = (mark, passingPercent) => (typeof mark === "number" ? mark >= passingPercent + COMFORTABLE : /^[AB]/.test(mark));
