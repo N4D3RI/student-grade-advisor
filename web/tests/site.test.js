@@ -692,22 +692,24 @@ test("privacy: the page may not contact a server, and no code tries to", () => {
 
 const facts = (courses, daysAbsent = null, daysEnrolled = null) => ({ courses: Object.entries(courses).map(([name, mark]) => ({ name, mark })), daysAbsent, daysEnrolled, schoolDaysElapsed: null });
 
-test("changes: newly failing, slipping, recovering, or nothing", () => {
+test("changes: newly failing, slipping, improving, or nothing", () => {
   const kind = (a, b) => compare(a, b, 60)?.kind ?? null;
   assert.equal(kind(facts({ Art: 62 }), facts({ Art: 58 })), "newly_failing");
   assert.equal(kind(facts({ Art: null }), facts({ Art: "F" })), "newly_failing");
   assert.equal(kind(facts({ Art: 80 }), facts({ Art: 74 })), "slipping");
   assert.equal(kind(facts({ Art: "B" }), facts({ Art: "C+" })), "slipping");
-  assert.equal(kind(facts({ Art: 55 }), facts({ Art: 61 })), "recovering");
-  assert.equal(kind(facts({ Art: 40 }), facts({ Art: 50 })), "recovering");
+  assert.equal(kind(facts({ Art: 55 }), facts({ Art: 61 })), "improving");
+  assert.equal(kind(facts({ Art: 40 }), facts({ Art: 50 })), "improving");
   assert.equal(kind(facts({ Art: 80 }), facts({ Art: 78 })), null);
   assert.equal(kind(facts({ Art: 97 }), facts({ Art: 88 })), null);
   assert.equal(kind(facts({ Art: 80 }), facts({ Art: null })), null);
   assert.equal(kind(facts({ Art: "B" }), facts({ Art: 82 })), null);
   assert.equal(kind(facts({}, 1, 40), facts({}, 4, 50)), "slipping");
   assert.equal(kind(facts({}, 8, 40), facts({}, 10, 50)), null);
-  assert.equal(kind(facts({}, 8, 40), facts({}, 8, 50)), "recovering");
+  assert.equal(kind(facts({}, 8, 40), facts({}, 8, 50)), "improving");
   assert.equal(kind(facts({}, 1, 2), facts({}, 1, 17)), null, "one day missed in the first week is no habit");
+  assert.equal(compare(facts({ Art: 40 }), facts({ Art: 50 }), 60).stillFailing, true);
+  assert.equal(compare(facts({ Art: 40 }), facts({ Art: 65 }), 60).stillFailing, false);
   const mixed = compare(facts({ Art: 55, Math: 70 }), facts({ Art: 65, Math: 50 }), 60);
   assert.equal(mixed.kind, "newly_failing");
   assert.match(mixed.notes[0], /^Math went/);
@@ -728,7 +730,7 @@ test("changes: compares with the last records of the same term, and lists who is
   open();
   const changes = allChanges(records, late);
   assert.equal(changes.since, "2026-11-02");
-  assert.deepEqual([...changes.byStudent].map(([id, c]) => [id, c.kind]), [["1", "recovering"], ["2", "newly_failing"]]);
+  assert.deepEqual([...changes.byStudent].map(([id, c]) => [id, c.kind]), [["1", "improving"], ["2", "newly_failing"]]);
   assert.deepEqual(changes.gone, ["3"]);
   assert.equal(allChanges(records, { ...late, settings: { ...late.settings, term: "Spring" } }).since, null);
 });

@@ -3,7 +3,7 @@
 
 import { BEYOND, absenceText, checkText, gpaText, listed, markText, missingText, missingWorkLine, missingWorkText, neededToPass, nextStep, reasonText, unknownNewcomers } from "./advice.js";
 import { backtest, backtestText, isFinalAlready, settled, verdict } from "./backtest.js";
-import { CHANGES, allChanges, isFailing } from "./changes.js";
+import { CHANGES, STILL_FAILING, allChanges, isFailing } from "./changes.js";
 import { EARLIER, FIELDS, failCodesIn, gradesTrimesters, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, newestTrimester, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
@@ -1079,9 +1079,11 @@ function weekPage() {
     ...unknownTexts(all),
   ].filter(Boolean);
 
-  const groups = Object.entries(CHANGES).map(([kind, title]) =>
-    studentGroup(title, all.filter((e) => byStudent.get(e.student.studentId)?.kind === kind).sort(inOrder), { changeOnly: true }),
-  );
+  const groups = Object.entries(CHANGES).map(([kind, title]) => {
+    const members = all.filter((e) => byStudent.get(e.student.studentId)?.kind === kind).sort(inOrder);
+    const note = kind === "improving" && members.some((e) => byStudent.get(e.student.studentId).stillFailing) && STILL_FAILING;
+    return studentGroup(title, members, { changeOnly: true, note });
+  });
 
   return [
     h("h1", {}, left ? `${plural(left, "student")} to see this week` : seen ? "You have seen everyone on this week's list" : beyond.length ? "No check-ins this week" : "No one to see this week"),
@@ -1099,7 +1101,7 @@ function weekPage() {
     studentGroup("Also missing the most school", absent),
     h("div", { className: "after" }, rest.map((t) => h("p", { className: "small soft" }, t)), button("See all students", () => show({ page: "list" }), "link")),
     h("h2", {}, since ? `What changed since ${niceDate(since)}` : "What changed"),
-    !since && h("p", { className: "soft" }, `Open newer records later this ${spanOf(state.roster.settings)} to see who is newly failing, slipping or recovering.`),
+    !since && h("p", { className: "soft" }, `Open newer records later this ${spanOf(state.roster.settings)} to see who is newly failing, slipping or improving.`),
     since && !byStudent.size && h("p", { className: "soft" }, "No clear changes."),
     ...groups,
     gone.length > 0 && h("p", { className: "small soft" }, `${plural(gone.length, "student")} in the last records ${gone.length === 1 ? "is" : "are"} not in these: ID ${gone.slice(0, 20).join(", ")}${gone.length > 20 ? " and others" : ""}.`),

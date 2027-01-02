@@ -63,7 +63,7 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 | [`scoring/`](scoring/README.md) | Decide who shows warning signs. Replaceable, and never given a name |
 | `js/periods.js` | Notice when grades started over, and find what each class stood at before |
 | `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
-| `js/changes.js` | Compare with earlier records: newly failing, slipping, recovering |
+| `js/changes.js` | Compare with earlier records: newly failing, slipping, improving |
 | `js/results.js` | F grades and absences before and after help |
 | `js/backtest.js` | How the list would have done on a semester that is over |
 | `js/ended.js` | Record final grades at the end of a semester, and look back at how things stood halfway |
@@ -82,6 +82,18 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 * **What changed** compares with the last records opened for the same term. The cutoffs, at the top of `js/changes.js`, are judgment calls and do not affect scoring.
 * **Grades that start over.** From the 28th school day on, two files in a row are compared. When a tenth of the earlier grades are blank, or the middle grade moved by more points than added work explains, the site takes the day halfway between the files as a restart and tells the counselor. In 100 made-up schools it missed 2% of restarts when files were at most two weeks apart, and saw one that was not there in 0.2% of comparisons. The last grades before the restart then stand for how that period ended. Changes and results compare the grade for the semester so far.
 * **Semester results** covers students who were given help. F grades count only classes graded both times. Days absent only add up over a term, so "after" is the share missed since the earlier records. The page says "after" and never "because of", since students picked at a low point often improve without help.
+
+What the labels for a change mean was checked on real records from two places, as the share of classes failed in the end. At the Open University in the UK these are 83,425 comparisons early, in the middle and late in a course. In Rio de Janeiro they are the grades so far of 20,247 students after the second and the third quarter, against those a quarter before:
+
+| | Open University | Rio de Janeiro |
+|---|---|---|
+| Newly failing | 75 to 76% | 57%, 67% |
+| Failing before already | 89 to 98% | 70%, 83% |
+| Improving: still failing, but rose 5 points or more | 72 to 83% | 65%, 83% |
+| Improving: passing again | 57%, 26%, 16% | 6%, 5% |
+| Slipping | 60%, 37%, 17% | 5%, 3% |
+
+So a rise that stops short of passing is good news and usually not enough, and the page says that. This group was called "Recovering" before, which promised too much. Calling a move clear from 3 or 8 points instead of 5 gives nearly the same shares.
 
 ## What to do next
 
