@@ -1,9 +1,11 @@
 // The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
+import { ABOUT } from "./about.js";
 import { BEYOND, absenceText, checkText, gpaText, listed, markText, missingText, missingWorkLine, missingWorkText, neededToPass, nextStep, reasonText, unknownNewcomers } from "./advice.js";
 import { backtest, backtestText, isFinalAlready, settled, verdict } from "./backtest.js";
-import { CHANGES, STILL_FAILING, allChanges, isFailing } from "./changes.js";
+import { isFailing } from "./cells.js";
+import { CHANGES, STILL_FAILING, allChanges } from "./changes.js";
 import { EARLIER, FIELDS, failCodesIn, gradesTrimesters, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, newestTrimester, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
 import { FileProblem, decode } from "./csv.js";
 import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.js";
@@ -97,7 +99,7 @@ function say(message) {
 
 // ---- Moving between pages. The address never changes, so no student ID reaches browser history.
 
-const PAGES = { start: startPage, test: testPage, tested: testedPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, save: savePage, unlock: unlockPage, student: (view) => studentPage(view.index) };
+const PAGES = { start: startPage, about: aboutPage, test: testPage, tested: testedPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, save: savePage, unlock: unlockPage, student: (view) => studentPage(view.index) };
 const resultsTitle = (settings) => ({ "school year": "Year results", trimester: "Trimester results" })[spanOf(settings)] ?? "Semester results";
 const tabs = (settings) => [["week", "This week"], ["list", "All students"], ["results", resultsTitle(settings)]];
 
@@ -150,7 +152,7 @@ addEventListener("popstate", (event) => {
   if (view.page === "tested" && !test.done) view = { page: "test" };
   if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "week" };
   if (view.page === "unlock" && !locked) view = { page: "week" };
-  if (!["start", "check", "test", "tested", "unlock"].includes(view.page) && !state.roster) view = { page: "start" };
+  if (!["start", "about", "check", "test", "tested", "unlock"].includes(view.page) && !state.roster) view = { page: "start" };
   show(view, { push: false, scroll: event.state?.scroll ?? 0, place: view === event.state?.view ? places[event.state.place] : null });
 });
 
@@ -408,8 +410,26 @@ function startPage() {
     h("div", { className: "row" }, button("Test a past semester", () => show({ page: "test" }))),
     h("h2", {}, "Student records stay on this computer"),
     h("p", {}, "Files are read inside your browser and are not sent anywhere. Nothing is kept after you close the page unless you save it yourself. Check with your school before using real records."),
+    h("p", {}, aboutLink()),
   );
   return [drop];
+}
+
+const ABOUT_TITLE = "How it works, and how far to trust it";
+const aboutLink = () => button(ABOUT_TITLE, () => show({ page: "about" }), "link screen");
+
+function aboutPage() {
+  const list = (tag, items) => h(tag, {}, items.map((text) => h("li", {}, text)));
+  const block = (b) =>
+    typeof b === "string" ? h("p", {}, b)
+    : b.rows ? h("table", { className: "numbers" }, headings(...b.head), h("tbody", {}, b.rows.map((row) => line(...row))))
+    : b.steps ? list("ol", b.steps) : list("ul", b.list);
+  return [
+    button("Back", () => history.back(), "link"),
+    h("h1", {}, ABOUT_TITLE),
+    ...ABOUT.flatMap(([title, ...blocks]) => [h("h2", {}, title), ...blocks.map(block)]),
+    h("div", { className: "row" }, button("Print this page", () => print())),
+  ];
 }
 
 // The whole window accepts a drop, so a near miss does not make the browser open the file.
@@ -1012,7 +1032,7 @@ function checkPage() {
 
 const trialNotice = () =>
   state.scorer.status !== "active" &&
-  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, and for the first day of a semester on transcripts from US high schools. They have not been tested at a US school once there are grades, and some cutoffs are judgment calls. The next steps come from trials of other programs. Do not rely on this list for real students yet."));
+  h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, and for the first day of a semester on transcripts from US high schools. They have not been tested at a US school once there are grades, and some cutoffs are judgment calls. The next steps come from trials of other programs. Do not rely on this list for real students yet. ", aboutLink()));
 
 // Schools that grade by quarter start grades over partway through the semester. Taking a few days of
 // grades for the whole semester would put the wrong students first, so the counselor is told or asked.
@@ -1199,13 +1219,13 @@ function weekPage() {
     plan.chosen.length > 0 && h("ul", { className: "students" }, plan.chosen.map((e) => studentRow(e))),
     studentGroup(GROUPS.beyond, beyond, { note: ORDER.beyond, open: beyond.length <= 5 }),
     studentGroup("Also missing the most school", absent),
-    h("div", { className: "after" }, rest.map((t) => h("p", { className: "small soft" }, t)), button("See all students", () => show({ page: "list" }), "link")),
+    h("div", { className: "after" }, rest.map((t) => h("p", { className: "small soft" }, t)), h("div", { className: "row" }, button("See all students", () => show({ page: "list" }), "link"), button("Print this page", () => print(), "link"))),
     h("h2", {}, since ? `What changed since ${niceDate(since)}` : "What changed"),
     !since && h("p", { className: "soft" }, `Open newer records later this ${spanOf(state.roster.settings)} to see who is newly failing, slipping or improving.`),
     since && !byStudent.size && h("p", { className: "soft" }, "No clear changes."),
     ...groups,
     gone.length > 0 && h("p", { className: "small soft" }, `${plural(gone.length, "student")} in the last records ${gone.length === 1 ? "is" : "are"} not in these: ID ${gone.slice(0, 20).join(", ")}${gone.length > 20 ? " and others" : ""}.`),
-    state.lock !== undefined && canLock() && h("p", { className: "small soft after" }, state.lock ? "Your work file opens only with your password. " : "Your work file has no password. ", button(state.lock ? "Change it" : "Choose one", () => show({ page: "save" }), "link")),
+    state.lock !== undefined && canLock() && h("p", { className: "small soft after screen" }, state.lock ? "Your work file opens only with your password. " : "Your work file has no password. ", button(state.lock ? "Change it" : "Choose one", () => show({ page: "save" }), "link")),
   ];
 }
 

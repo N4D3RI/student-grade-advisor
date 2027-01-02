@@ -1,7 +1,7 @@
 // Who to see this week. Scoring decides the order. This decides how far down it the week reaches,
 // and when a student who has been seen gets another turn.
 
-import { isFailing } from "./changes.js";
+import { isFailing } from "./cells.js";
 import { marksIn } from "./periods.js";
 
 const SEEN = ["started", "completed", "declined"];

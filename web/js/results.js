@@ -1,7 +1,8 @@
 // F grades and absences before and after help, for one term.
 // This describes what changed after help. It cannot show that the help was the cause.
 
-import { absencesSince, daysOf, isFailing } from "./changes.js";
+import { isFailing } from "./cells.js";
+import { absencesSince, daysOf } from "./changes.js";
 import { marksIn } from "./periods.js";
 import { HELP_KINDS, RESULTS } from "./records.js";
 

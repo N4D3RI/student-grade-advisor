@@ -1,8 +1,7 @@
 // What the grades of earlier school years say about a student: how last semester ended, how many
 // classes they failed before it, and a GPA.
 
-import { largest } from "./cells.js";
-import { isFailing } from "./changes.js";
+import { isFailing, largest } from "./cells.js";
 
 const POINTS = { A: 4, B: 3, C: 2, D: 1, E: 0, F: 0 };
 const pointsOf = (mark, passingMark) => (isFailing(mark, passingMark) ? 0 : typeof mark === "string" ? POINTS[mark[0]] : mark >= 90 ? 4 : mark >= 80 ? 3 : mark >= 70 ? 2 : 1);

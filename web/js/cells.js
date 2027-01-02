@@ -1,4 +1,8 @@
-// Small tests for the text in a cell or a header. Used wherever files are read.
+// Small tests for the text in a cell or a header, and for a grade. Used wherever files are read.
+
+import { readMark } from "../scoring/facts.js";
+
+export const isFailing = (mark, passingPercent) => readMark(mark, passingPercent, 0) === "failing";
 
 // Some exports write a header as "student.lastName", "[1]Student_Number" or "[courses]Course_Name".
 const PERSON = /teacher|staff|counselor|parent|guardian|contact/i;

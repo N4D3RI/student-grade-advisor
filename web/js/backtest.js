@@ -6,7 +6,7 @@
 
 import { markMargin, semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { isFailing } from "./changes.js";
+import { isFailing } from "./cells.js";
 import { contextOf, marksIn, usualTermDays } from "./periods.js";
 import { spanOf } from "./schoolyear.js";
 

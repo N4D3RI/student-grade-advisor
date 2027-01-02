@@ -6,7 +6,7 @@ import { chanceOfFailing, learn, tryOut } from "../scoring/learn.js";
 import { RULESET } from "../scoring/rules.js";
 import { outlookOf, withClasses } from "../scoring/score.js";
 import { finalMarks } from "./backtest.js";
-import { isFailing } from "./changes.js";
+import { isFailing } from "./cells.js";
 import { aroundMiddle, finalsOf, termsIn } from "./ended.js";
 import { contextOf } from "./periods.js";
 import { forScoring } from "./roster.js";
