@@ -22,6 +22,8 @@ npm run build  # writes dist/student-grade-advisor.html
 
 It opens with a double click from a computer or a shared folder and works without the internet. It is the same site with the same rule against contacting a server, and the browser runs only the script whose fingerprint (SHA-256) stands in the file.
 
+New records every week or two keep the list useful. [Two weeks after an export](scoring/README.md#who-comes-first) half of the students on it would be others, so the page says when its records are a week old or more.
+
 "How it works, and how far to trust it" on the first page is one printed page for a principal or a family: what the list does, how often it was right in tests, where it is wrong, and how a school can try it on its own past. On paper the week's page leaves out everything that is there to be clicked.
 
 ## Files it reads
