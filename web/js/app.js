@@ -10,6 +10,7 @@ import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.j
 import { addFinals, finalsOf, helpedIn, lookBack, termsIn } from "./ended.js";
 import { LANGUAGES, familyMessage } from "./family.js";
 import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, semestersIn, setOf, suits, withSemester } from "./learning.js";
+import { SHORTEST, canLock, lockText, newLock, readLocked, unlock } from "./lock.js";
 import { listsAssignments, missingRows, tellsMissing } from "./missing.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, usualTermDays, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
@@ -46,10 +47,13 @@ const MIDDLE_SCHOOL = RULESET.settings.urgency.middleSchool;
 const MB = 1024 * 1024;
 const largest = (name) => (name.toLowerCase().endsWith(".json") ? 200 : 20);
 
-const start = () => ({ roster: null, records: [], results: new Map(), changes: null, scorer: null, learned: null, expected: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
+// `lock` is the key of the password for the work file. null means that the counselor wants none, undefined that nobody asked yet.
+const start = () => ({ lock: undefined, roster: null, records: [], results: new Map(), changes: null, scorer: null, learned: null, expected: null, sample: false, perWeek: log.PER_WEEK, unsaved: false, search: "", gradeLevel: "" });
 let state = start();
 // Files waiting on the column check. They replace nothing until that page is confirmed.
 let pending = null;
+// A work file that waits for its password: { name, file }.
+let locked = null;
 // A test on a past semester. Only what is learned from two of them is kept with the current work.
 let test = { files: [], finals: [], done: null, semesters: [], sample: false };
 
@@ -70,6 +74,9 @@ const field = (label, control, className = "") => h("label", { className }, labe
 const select = (props, options, value) =>
   h("select", props, options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(value) }, text)));
 const button = (text, onclick, className = "") => h("button", { type: "button", onclick, className }, text);
+// Enter does what the button does. Inside another site's page a form's own submit event may never come.
+const form = (go, ...children) =>
+  h("form", { onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === "Enter" && e.target.tagName === "INPUT" && (e.preventDefault(), go()) }, ...children);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function today(daysAgo = 0) {
@@ -90,7 +97,7 @@ function say(message) {
 
 // ---- Moving between pages. The address never changes, so no student ID reaches browser history.
 
-const PAGES = { start: startPage, test: testPage, tested: testedPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, student: (view) => studentPage(view.index) };
+const PAGES = { start: startPage, test: testPage, tested: testedPage, check: checkPage, week: weekPage, list: listPage, results: resultsPage, save: savePage, unlock: unlockPage, student: (view) => studentPage(view.index) };
 const resultsTitle = (settings) => ({ "school year": "Year results", trimester: "Trimester results" })[spanOf(settings)] ?? "Semester results";
 const tabs = (settings) => [["week", "This week"], ["list", "All students"], ["results", resultsTitle(settings)]];
 
@@ -117,7 +124,8 @@ addEventListener("popstate", (event) => {
   if (view.page === "check" && !pending) view = { page: test.done?.term ? "results" : test.done ? "test" : "week" };
   if (view.page === "tested" && !test.done) view = { page: "test" };
   if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "week" };
-  if (!["start", "check", "test", "tested"].includes(view.page) && !state.roster) view = { page: "start" };
+  if (view.page === "unlock" && !locked) view = { page: "week" };
+  if (!["start", "check", "test", "tested", "unlock"].includes(view.page) && !state.roster) view = { page: "start" };
   show(view, { push: false, scroll: event.state?.scroll ?? 0 });
 });
 
@@ -185,7 +193,12 @@ async function open(files) {
     if (saved.length) {
       if (texts.length > 1) throw new FileProblem("Open a saved work file by itself.");
       if (state.roster && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work before opening another work file.");
-      openWork(saved[0].text);
+      const file = readLocked(saved[0].text);
+      if (!file) return openWork(saved[0].text);
+      if (!canLock()) throw new FileProblem("This work file has a password. Your browser can only open it here when the address of this site starts with https.");
+      locked = { name: saved[0].name, file };
+      show({ page: "unlock" });
+      $("main").querySelector("input").focus();
     } else {
       check(texts, false);
     }
@@ -194,11 +207,11 @@ async function open(files) {
   }
 }
 
-function openWork(text) {
+function openWork(text, lock) {
   const work = log.fromWorkFile(text);
   // What was learned just before opening this file is newer than what the file has.
   const { learned } = !state.roster && state.sample === work.sample ? state : start();
-  state = { ...start(), ...work, ...(learned && { learned, unsaved: true }) };
+  state = { ...start(), ...work, ...(lock && { lock }), ...(learned && { learned, unsaved: true }) };
   // Adds nothing unless the rules have changed since the file was saved.
   record();
   show({ page: "week" });
@@ -315,13 +328,26 @@ function learnNow(tested, sample) {
   return { learned, own, semesters };
 }
 
+// The first time the counselor is asked about a password. Later saves use the same one.
 function save() {
-  const url = URL.createObjectURL(new Blob([log.toWorkFile(state)], { type: "application/json" }));
-  h("a", { href: url, download: `${state.sample ? "made-up-" : ""}check-ins-${today()}.json` }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  if (state.lock === undefined && canLock()) show({ page: "save" });
+  else download();
+}
+
+async function download() {
+  const { lock, sample } = state;
+  const work = log.toWorkFile(state);
   state.unsaved = false;
+  try {
+    const url = URL.createObjectURL(new Blob([lock ? await lockText(work, lock) : work], { type: "application/json" }));
+    h("a", { href: url, download: `${sample ? "made-up-" : ""}check-ins-${today()}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say(`Your work file is in your downloads. ${lock ? "It opens only with your password." : "It holds student records, so keep it somewhere your school allows."}`);
+  } catch (error) {
+    state.unsaved = true;
+    problem(error);
+  }
   drawHeader();
-  say("Your work file is in your downloads. It holds student records, so keep it somewhere your school allows.");
 }
 
 function close() {
@@ -367,6 +393,57 @@ for (const type of ["dragover", "dragleave", "drop"]) {
     $("drop")?.classList.toggle("over", type === "dragover");
     if (type === "drop") open([...event.dataTransfer.files]);
   });
+}
+
+function savePage() {
+  const typed = () => h("input", { type: "password", autocomplete: "new-password" });
+  const [password, again] = [typed(), typed()];
+  const saveWith = (lock) => {
+    state.lock = lock;
+    download();
+    history.back();
+  };
+  const go = async () => {
+    if (password.value.length < SHORTEST) return problem(new FileProblem(`This password is too short. Use at least ${SHORTEST} characters.`));
+    if (password.value !== again.value) return problem(new FileProblem("The two passwords are not the same. Type them again."));
+    main.disabled = true;
+    saveWith(await newLock(password.value));
+  };
+  const main = button("Save", go, "main");
+  return [
+    button("Back", () => history.back(), "link"),
+    h("h1", {}, state.lock ? "Choose another password" : "Choose a password for your work file"),
+    h("p", {}, "The file holds names, grades and your notes. With a password nobody else can read it, even if it is lost or sent to the wrong person."),
+    form(go,
+      h("div", { className: "fields" }, field("Password", password), field("The same password again", again)),
+      h("p", { className: "small soft" }, `At least ${SHORTEST} characters. A few words that do not belong together are easy to remember. Nobody can reset it, so keep it where you keep your other passwords.`),
+      h("div", { className: "row" }, main, button("Save without a password", () => saveWith(null))),
+    ),
+    state.lock && h("p", { className: "small soft" }, "Files you saved before still open with the old one."),
+    h("p", { className: "small soft" }, "The grades and attendance files you opened stay as they are, without a password. Delete them when you no longer need them."),
+  ];
+}
+
+function unlockPage() {
+  const password = h("input", { type: "password", autocomplete: "current-password" });
+  const go = async () => {
+    main.disabled = true;
+    try {
+      const { text, lock } = await unlock(locked.file, password.value);
+      openWork(text, lock);
+      locked = null;
+    } catch (error) {
+      problem(error);
+      password.select();
+    }
+    main.disabled = false;
+  };
+  const main = button("Open", go, "main");
+  return [
+    button("Back", () => history.back(), "link"),
+    h("h1", {}, "This work file has a password"),
+    form(go, h("div", { className: "fields" }, field(`Password for ${locked.name}`, password)), h("div", { className: "row" }, main)),
+  ];
 }
 
 // The two sets of files for a test: partway through the semester, and how it ended.
@@ -835,8 +912,8 @@ function checkPage() {
       // Made-up and real students never share one work file.
       const mixing = pending.sample !== state.sample;
       if (state.roster && mixing && state.unsaved) throw new FileProblem("You have changes that are not saved. Save or close your current work first.");
-      const { records, learned, unsaved } = mixing ? start() : state;
-      state = { ...start(), records, learned, sample: pending.sample, unsaved, perWeek: state.perWeek };
+      const { records, learned, unsaved, lock } = mixing ? start() : state;
+      state = { ...start(), records, learned, sample: pending.sample, unsaved, lock, perWeek: state.perWeek };
       if (state.sample && !records.length) addSampleHistory(settings);
       state.roster = roster;
       if (!newest()) noteRestart(roster);
@@ -1105,6 +1182,7 @@ function weekPage() {
     since && !byStudent.size && h("p", { className: "soft" }, "No clear changes."),
     ...groups,
     gone.length > 0 && h("p", { className: "small soft" }, `${plural(gone.length, "student")} in the last records ${gone.length === 1 ? "is" : "are"} not in these: ID ${gone.slice(0, 20).join(", ")}${gone.length > 20 ? " and others" : ""}.`),
+    state.lock !== undefined && canLock() && h("p", { className: "small soft after" }, state.lock ? "Your work file opens only with your password. " : "Your work file has no password. ", button(state.lock ? "Change it" : "Choose one", () => show({ page: "save" }), "link")),
   ];
 }
 
