@@ -1,5 +1,6 @@
 // What changed between two sets of records for the same student in the same term.
-// The cutoffs below are judgment calls, not research. They label a change. They never affect scoring.
+// The cutoffs below are judgment calls. They label a change. They never affect scoring. On real records
+// (see README.md) nearly the same share under each label went on to fail with 3 or 8 points instead of 5.
 
 import { readMark } from "../scoring/facts.js";
 import { markText } from "./advice.js";
@@ -11,9 +12,11 @@ const LETTER_STEPS = 2; // for example B to C+
 const COMFORTABLE = 15; // points above passing. A fall from 97 to 91 is not a warning.
 const NEW_ABSENCES = 2; // one missed day says little either way
 const MISSED_RECENTLY = 0.1; // share of the school days since the last records
-const DAYS_FOR_RECOVERY = 5;
+const DAYS_WITHOUT_ABSENCE = 5;
 
-export const CHANGES = { newly_failing: "Newly failing", slipping: "Slipping", recovering: "Recovering" };
+export const CHANGES = { newly_failing: "Newly failing", slipping: "Slipping", improving: "Improving" };
+// A rise is good news and seldom enough by itself: 65 to 83 of 100 who rose and still were failing failed in the end.
+export const STILL_FAILING = "A class that rose and is still failing usually needs more than that rise.";
 
 const LETTERS = ["F", "D-", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"];
 export const isFailing = (mark, passingPercent) => readMark(mark, passingPercent, 0) === "failing";
@@ -37,9 +40,10 @@ export function absencesSince(before, now) {
   return days > 0 && missed >= 0 && missed <= days ? { missed, days } : null;
 }
 
-// `before` and `now` are the inputs stored with a prediction. Returns { kind, notes } or null.
+// `before` and `now` are the inputs stored with a prediction. Returns { kind, notes, stillFailing } or null.
 export function compare(before, now, passingPercent) {
   const notes = [];
+  let stillFailing = false; // in a class that rose
   const add = (kind, text) => notes.push({ kind, text });
 
   const marksBefore = marksIn(before);
@@ -55,9 +59,12 @@ export function compare(before, now, passingPercent) {
     const moved = direction(old, mark);
     const fromTo = `from ${markText(old)} to ${markText(mark)}`;
     if (failing && !wasFailing) add("newly_failing", `${name} went ${fromTo}`);
-    else if (wasFailing && !failing) add("recovering", `${name} is passing again, ${fromTo}`);
+    else if (wasFailing && !failing) add("improving", `${name} is passing again, ${fromTo}`);
     else if (moved < 0 && !comfortable(mark, passingPercent)) add("slipping", `${name} fell ${fromTo}`);
-    else if (moved > 0 && wasFailing) add("recovering", `${name} is still failing but rose ${fromTo}`);
+    else if (moved > 0 && wasFailing) {
+      add("improving", `${name} is still failing but rose ${fromTo}`);
+      stillFailing = true;
+    }
   }
 
   const since = absencesSince(before, now);
@@ -66,13 +73,13 @@ export function compare(before, now, passingPercent) {
     const earlier = before.daysAbsent / daysOf(before);
     // Someone who always misses a tenth has not changed, so it also has to be worse than before.
     if (missed >= NEW_ABSENCES && missed / days >= MISSED_RECENTLY && missed / days > earlier) add("slipping", `Missed ${missed} of the last ${days} school days`);
-    else if (missed === 0 && days >= DAYS_FOR_RECOVERY && before.daysAbsent >= NEW_ABSENCES && earlier >= MISSED_RECENTLY) add("recovering", `No absences in the last ${days} school days`);
+    else if (missed === 0 && days >= DAYS_WITHOUT_ABSENCE && before.daysAbsent >= NEW_ABSENCES && earlier >= MISSED_RECENTLY) add("improving", `No absences in the last ${days} school days`);
   }
 
   // With mixed news the worst comes first, and every note is still shown.
   const worstFirst = Object.keys(CHANGES);
   notes.sort((a, b) => worstFirst.indexOf(a.kind) - worstFirst.indexOf(b.kind));
-  return notes.length ? { kind: notes[0].kind, notes: notes.map((n) => n.text) } : null;
+  return notes.length ? { kind: notes[0].kind, notes: notes.map((n) => n.text), stillFailing } : null;
 }
 
 // Compares every student with their most recent earlier records in this term.

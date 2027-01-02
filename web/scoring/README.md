@@ -435,6 +435,7 @@ semesters that nothing had been learned from:
 | Brazil, 19 groups of schools, first to second semester | 55% | 30% | 73.6% | 77.6% |
 | China, 32 pairs of semesters | 45% | 14% | 70.1% | 72.0% |
 | Open University, 18 pairs of course years | 15% | 5% | 79.2% | 81.1% |
+| Brazil again, used on the first day of the next semester | 51% | 19% | 64.3% | 64.8% |
 | Made-up US schools with 300 to 900 students, midterm | 18% | 4% | 79.0% | 83.1% |
 | Made-up US schools with 100 to 250 students, midterm | 24% | 8% | 80.0% | 82.6% |
 
@@ -451,7 +452,8 @@ number was then off by 5% and 11% on average at midterm, against 29% without
 learning. In 2 of the 188 it was clearly further off than before.
 
 * **In the first weeks** what was learned at midterm still gives a closer number,
-  but it is too sure of itself in up to one school of ten.
+  but in the made-up schools it is too sure of itself in up to one of ten. In
+  Brazil it was not, in any of the 19 groups of schools on the first day.
 * **It cannot foresee change.** In China, where exams differ from one semester to
   the next, the chance fitted worse in 10 of the 32 cases, even though the number
   was mostly closer.
