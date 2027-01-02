@@ -143,7 +143,8 @@ failing the most classes first, then the lowest mark.
 
 | When | Real records | Ranked above, simple list | This list | List of 20%, simple list | This list |
 | --- | --- | --- | --- | --- | --- |
-| Before the first mark | US high schools | 84.4% | 86.5% | 67.6% | 71.8% |
+| Before the first mark | US high schools, 1993 to 2004 | 84.4% | 86.5% | 67.6% | 71.8% |
+| Before the first mark | US high schools, 1971 to 1983 | 82.2% | 84.4% | 59.8% | 64.0% |
 | Before the first mark | China | 87.3% | 89.2% | 87.8% | 89.4% |
 | Before the first mark | US colleges | 79.8% | 82.2% | 28.8% | 31.3% |
 | August 30 to October 16 | China | 87.7% | 91.3% | 79.8% | 85.1% |
@@ -166,7 +167,18 @@ schools are not named, all students of the same year stand in for one school. Mu
 the gain over a GPA is in the classes failed last semester: sorting by those first and
 then by GPA already ranks 85.6% correctly, with 70.8% on the list of 20%. Trained
 models that got everything in the transcripts did at most 0.6 points better than
-version 12 on students they had not seen.
+version 12 on students they had not seen. Some brothers and sisters were on both sides of
+that split. Without those families it is 84.1% and 67.9% for the list by GPA, and 86.2%
+and 71.1% for this one.
+
+The second row is a repetition on transcripts nothing had been set on, from the survey's
+older sibling, the National Longitudinal Survey of Youth 1979: 4,153 students in grades 10
+to 12, set aside by family, with 11,182 school years. 24% of the years had a failed class.
+Sorting by the classes failed last year and then by GPA ranks 82.5% correctly there, with
+61.0% on the list of 20%. Trained models did at most 0.7 points better than this list, most
+of that by counting the number of classes for more. Doing so here ranked 0.2 points more
+correctly on these transcripts and .07 points less at the newer schools with one grade a
+year, which the rule set beforehand did not allow, so it was dropped.
 
 China is 1,386 students at a high school in
 Ningbo, set aside while the settings were chosen. The August to October row is
@@ -249,16 +261,34 @@ was behind both, with 76.9%.
   urgency. For Hispanic students it was 36.2% against 33.2%, for students in bilingual
   programs 34.3% against 29.4%, and for white students and most others 17.3% against
   19.3%. In spring, when most classes have a mark from the fall, these gaps were a
-  little smaller, but not by more than chance would explain. At the US colleges it was
-  21.3% against 18.0% for Black students and 14.2% against 11.2% for international
-  students, and at the third college, with a D or lower counted as failing, 27.0%
-  against 19.7% and 14.3% against 13.5%. Male and female students were within a point
-  of where they should be. Versions 12 and 13 made the gaps only a little smaller.
-  Models trained on everything in the records except race, sex and place left most of
-  them, so the reasons are not in earlier grades. A list by GPA does no better: at the
-  high schools its gap is 2.2 points for Black students and 4.3 for Hispanic ones, where
-  this list has 1.8 and 3.0. So use the list of the first days beside what teachers and
-  counselors already know. These traits were used only for these checks.
+  little smaller, but not by more than chance would explain. A list by GPA does no
+  better: its gap is 2.2 points for Black students and 4.3 for Hispanic ones, where this
+  list has 1.8 and 3.0. Models trained on everything in the records except race, sex and
+  place left most of it, so the reasons are not in earlier grades.
+* **Who that is, in both sets of US transcripts.** Race, language at home and income
+  looked at together, as points more often than white and other English-speaking students
+  who are not poor and have the same urgency:
+
+  | | 1993 to 2004 | 1971 to 1983 |
+  | --- | --- | --- |
+  | Hispanic, Spanish spoken at home | 5.9 ± 0.8 | 5.1 ± 0.9 |
+  | Hispanic, English spoken at home | 1.6 ± 0.9 | 1.8 ± 1.9 |
+  | Others with another language at home | -0.1 ± 1.1 | 1.8 ± 1.0 |
+  | Black | 3.2 ± 0.6 | 1.3 ± 0.7 |
+  | Family below the poverty line | 1.5 ± 0.8 | 2.0 ± 0.6 |
+
+  So look again at these students yourself in the first weeks, beside the list. In the
+  older set there are facts about the schools, and about half of the gap for Hispanic
+  students goes with the kind of school and the region, while the gap for poor families
+  does not. In one school the gaps may therefore be smaller, but too few schools there had
+  both groups to tell. The list does not miss more of these students: of those who went on
+  to fail a class, its first 20% held 60% of Black students, 57% of students from poor
+  families, 55% of Hispanic and 48% of white students.
+* **At US colleges** it was 21.3% against 18.0% for Black students and 14.2% against 11.2%
+  for international students, and at the third college, with a D or lower counted as
+  failing, 27.0% against 19.7% and 14.3% against 13.5%. Male and female students were
+  within a point of where they should be. Versions 12 and 13 made the gaps only a little
+  smaller. All these traits were used only for these checks.
 * **Gaps like these shrink fast once there are marks.** Before any mark, students at the
   Open University in the UK (18,913 adults studying online) from the two most deprived
   fifths of areas failed 5.3 points more often than everybody with the same urgency. After
@@ -273,13 +303,15 @@ was behind both, with 76.9%.
 What this does not show:
 
 * How the list does at a US high school once there are marks, and whether the gaps
-  between groups shrink there as they did at the Open University. Nothing here says
-  anything about income in the US. The US transcripts are also more than 20 years old.
+  between groups shrink there as they did at the Open University. The US transcripts are
+  also more than 20 years old.
 * How much absences count beside grades at a US high school. Only the Brazilian records
   had both during the semester. There absences were worth 13 points for all days missed
   after the first quarter, 4 after the second and nothing after the third. The records
   from Chile have absences by month but no grades during the year. Last year's attendance
-  was known for less than half of the US high school records.
+  was known for less than half of the US high school records. 807 US students told the
+  survey how many days they had missed in the fall of 1996. In January, next to the grades
+  of that fall, those absences added nothing: 90.8% were ranked correctly with and without.
 * Chile's schools give one average for the year and fewer students fail there (4% to 8%)
   than in the US, so the size of the gains may differ, and a GPA was worked out from that
   average.
@@ -295,7 +327,9 @@ What this does not show:
 The US transcripts are public: Bureau of Labor Statistics, U.S. Department of Labor.
 [National Longitudinal Survey of Youth 1997 cohort](https://www.nlsinfo.org/content/cohorts/nlsy97),
 1997-2023 (rounds 1-21). Produced and distributed by the Center for Human Resource
-Research (CHRR), The Ohio State University. Columbus, OH: 2026. The records from Chile
+Research (CHRR), The Ohio State University. Columbus, OH: 2026. And [National Longitudinal
+Survey of Youth 1979 cohort](https://www.nlsinfo.org/content/cohorts/nlsy79), 1979-2022
+(rounds 1-30), same producer and place, 2024. The records from Chile
 are the ministry's [yearly
 results](https://datosabiertos.mineduc.cl/rendimiento-por-estudiante-2/), [monthly
 attendance](https://datosabiertos.mineduc.cl/asistencia-declarada-mensual-2/) and

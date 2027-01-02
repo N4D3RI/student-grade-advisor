@@ -51,6 +51,10 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 * Without a password anyone who has the work file can read the names, grades and notes in it. Treat it like the export it came from. Browsers offer encryption over https and on the computer itself, but not over plain http, so there the file is saved without one.
 * Whoever hosts the site can change its code, so a school should host its own copy or trust the host.
 
+## Keyboard, screen readers and small screens
+
+Everything can be done with the keyboard. After an answer the focus stays where it was, or goes to the next one of its kind, and coming back from a student's page leads to that student with the same groups open. Each page starts at its heading, messages are announced, and every control has a name. The Spanish message is marked as Spanish. All pages were checked at 1,100, 360 and 320 pixels, which is 400% zoom, in light and dark: text has a contrast of at least 4.5 to 1, buttons are at least 24 pixels high, and nothing runs off the side. No one who uses a screen reader every day has tried it yet.
+
 ## How it fits together
 
 | File | Job |
