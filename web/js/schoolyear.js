@@ -114,7 +114,7 @@ const endedBy = (pieces, date, wholeYear, parts, begun) => {
 function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, stored, begun, trimesters }) {
   const day = date.slice(5);
   const open = betweenSemesters(date);
-  const byDate = trimesters || !day || (open && begun === undefined && day <= EARLY) ? null : day >= "08-01" || (open && begun === false) ? 1 : 2;
+  const byDate = trimesters || !day || (open && begun === undefined && day <= EARLY) ? null : day >= NEW_YEAR || (open && begun === false) ? 1 : 2;
   const withGrades = new Set(placed.filter((p) => p.filled).map((p) => p.term));
   const newest = Math.max(0, ...withGrades);
   const picked = placed.find((p) => p.key === chosen);
@@ -201,6 +201,14 @@ function planYear(placed, year, terms, parts, { date, over, chosen, stored }) {
   };
 }
 
+// From this day on a date belongs to the next school year. Most schools start in August, and the first
+// ones, in Arizona, in the middle of July.
+export const NEW_YEAR = "07-10";
+
+// Whether what is known about 9th graders from before is from middle school. It is until December, and all
+// year where a grade covers the whole year. Later in the fall their grades count for nearly everything.
+export const newToHighSchool = ({ recordsDate, wholeYear }) => wholeYear === true || (Boolean(recordsDate) && recordsDate.slice(5) >= NEW_YEAR && recordsDate.slice(5) < "12-01");
+
 // The spring begins in the first days of January at some schools and in early February at others. In
 // between, the date alone does not say which semester it is. `begun` does: false, or about when the
 // spring began, and undefined while nobody has said.
@@ -209,14 +217,14 @@ export const betweenSemesters = (date) => date !== "" && date.slice(5) <= LATE;
 export const mostlyFall = (date) => date !== "" && date.slice(5) <= EARLY;
 export const guessSpring = (date) => `${date.slice(0, 4)}-${mostlyFall(date) ? "01-03" : "01-20"}`;
 // What was known on one date about the spring holds on the other dates in it.
-export const sameSpring = (begun, date) => (begun && begun.slice(0, 4) === date.slice(0, 4) && date.slice(5) < "08-01" ? begun : undefined);
+export const sameSpring = (begun, date) => (begun && begun.slice(0, 4) === date.slice(0, 4) && date.slice(5) < NEW_YEAR ? begun : undefined);
 
 // The semester a date falls in, such as "Fall 2026", or the school year, such as "2026-27".
 export function semesterOf(date, wholeYear = false, begun = !mostlyFall(date)) {
   const [year, day] = [Number(date.slice(0, 4)), date.slice(5)];
-  const first = day >= "08-01" ? year : year - 1;
+  const first = day >= NEW_YEAR ? year : year - 1;
   if (wholeYear) return `${first}-${String(first + 1).slice(2)}`;
-  return day >= "08-01" || (betweenSemesters(date) && !begun) ? `Fall ${first}` : `Spring ${year}`;
+  return day >= NEW_YEAR || (betweenSemesters(date) && !begun) ? `Fall ${first}` : `Spring ${year}`;
 }
 
 // About how many school days a final grade covers, going by the dates alone.
@@ -247,7 +255,7 @@ export function guessSchoolDays({ recordsDate, termStarts, termEnds, wholeYear =
   const length = termLength(wholeYear);
   let passed = null;
   if (left !== null && left <= 90) passed = length - left;
-  else if (date >= "08-01") passed = Math.min(88, weekdaysAfter(`${year}-08-25`, recordsDate));
+  else if (date >= NEW_YEAR) passed = Math.min(88, weekdaysAfter(`${year}-08-25`, recordsDate));
   // A fall that runs into January started in September.
   else if (begun === false && betweenSemesters(recordsDate)) passed = Math.min(88, weekdaysAfter(`${year - 1}-09-05`, recordsDate));
   else if (begun || !mostlyFall(recordsDate)) passed = length - 88 + weekdaysAfter(begun || guessSpring(recordsDate), recordsDate);

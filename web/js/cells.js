@@ -22,3 +22,10 @@ export const isLetter = (v) => /^([A-D][+-]?|[EF])$/i.test(v);
 export const isGrade = (v) => isPercent(v) || isLetter(v);
 // Zeros do not say that a column has percentages. Some systems fill in 0 beside a letter.
 export const percents = (rows, i) => rows.filter((r) => isPercent(cell(r, i)) && parseFloat(cell(r, i)) > 0).length;
+
+// The grade level in a cell, such as "9", "09", "9th grade" or "Freshman", or null.
+export function levelIn(text) {
+  const named = ["freshman", "sophomore", "junior", "senior"].indexOf(text.toLowerCase());
+  const level = named >= 0 ? 9 + named : Number(/^(?:grade\s*)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*grade)?$/i.exec(text)?.[1]);
+  return level >= 1 && level <= 12 ? level : null;
+}

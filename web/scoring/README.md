@@ -21,7 +21,7 @@ const { scorer, target, rules, results } = scoreAll(students, context, RULESET);
 
 **student**: `{ studentId, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
 courses: [{ name, mark, earlier, confirmed }], prior: { gpa, attendanceRate,
-failedClasses, failedEarlier, courses: [{ name, mark }] } }`. Rates run from 0 to 1.
+failedClasses, failedEarlier, courses: [{ name, mark }], fromMiddleSchool } }`. Rates run from 0 to 1.
 `gradeLevel` is a whole number. A mark is a percent or a letter. `earlier` is
 for schools that start marks over every quarter or six weeks: a list of the
 class's marks from the grading periods of this semester that are over. `confirmed:
@@ -30,6 +30,8 @@ year's GPA (on a 4 point scale) and attendance, then last semester: the number
 of classes failed, and the marks. Without a number, the failing marks are
 counted. The marks of the whole roster also show which classes are hard to pass.
 `failedEarlier` counts the classes failed in all the semesters before the last one.
+`fromMiddleSchool: true` says that the GPA and the marks in `prior` are from middle
+school, for a new ninth grader.
 Use `null` for anything unknown, never 0. Only `studentId` is required.
 Day counts are used before `attendanceRate`, and `schoolDaysElapsed` stands in
 for a missing `daysEnrolled`. List classes that have no mark yet, because they
@@ -79,7 +81,7 @@ risk, attendance, reasons, missing, checkMarks }`
 | --- | --- |
 | `failing_courses`, `close_to_failing` | `{ courses: [{ name, mark, periods, needed }], graded }`, lowest mark first. `periods` is only there for a class with `earlier` marks: those and the current one. `mark` then stands for the semester so far |
 | `failed_last_term` | `{ failedClasses, classes: [{ name, mark }] }`, with `classes` only when they were counted from last semester's marks |
-| `low_start` | `{ gpa, attendanceRate }` from before this semester. `attendanceRate` is only there when it was part of the reason |
+| `low_start` | `{ gpa, attendanceRate, fromMiddleSchool }` from before this semester. `attendanceRate` is only there when it was part of the reason, and `fromMiddleSchool` only for a GPA from there |
 | `missed_days` | `{ rate, daysAbsent, daysEnrolled }`, `daysAbsent` is `null` if only a percent was given |
 
 `needed` is the average percent needed on the remaining work to end at the
@@ -99,8 +101,10 @@ Urgency comes from the chance of failing at least one class.
    GPA, or last semester's marks without one, less 5 points for each class failed
    last semester. If they had the same class last semester, its mark then is half
    of what is usual there. The pull is strong in the first weeks and small after
-   midterm. Absences take a little off, and less in the first weeks, when one
-   missed day is already a high rate.
+   midterm. This semester's absences lower the usual level by up to 40 points times
+   the share of days missed above 5%. In the first weeks, when one missed day is already
+   a high rate, they count for less: half after 20 school days. What they did to a mark
+   is in the mark already.
    A class with no mark yet stands at the usual level, where the GPA and last
    semester's marks then count for half each. It stands lower if more students than
    usual failed that class last semester, because some classes are harder than
@@ -111,8 +115,11 @@ Urgency comes from the chance of failing at least one class.
    The GPA and last semester's marks do not say everything about the time before.
    With the same ones, ninth graders fail more often and seniors less, so they are
    read 2 points higher for each grade level. They are read lower by 20 points times
-   the share of last year's days missed above 5%, and by 1 point for each class failed
-   before last semester. This too fades once there are marks.
+   the share of last year's days missed above 5%, by half of that once this year's
+   attendance is known for 20 school days, and by 1 point for each class failed before
+   last semester. Grades from middle school are kinder, so for a new ninth grader they
+   are read 3 points lower, which is .3 of a GPA point. All of this fades once there are
+   marks.
 3. The result is compared with how far marks still tend to move in the time left.
    Three points above passing is precarious in week three and fairly safe in the
    last week. This gives a chance of failing each class.
@@ -210,6 +217,28 @@ was behind both, with 76.9%.
   white students, because more of them had a sign already (69% against 55%). Of the
   failing students without one, 20% get it in both groups. At the US colleges, checked
   after that, no group got it less often than white students.
+* **New ninth graders, and the first weeks without grades** (version 15). Tested on
+  records of every secondary student in Chile, 384,358 of them set aside beforehand. A
+  student who went on to end the year with an average under 4.5 of 7 was placed above one
+  who did not, at the same school, in 84.6% of cases on the first day, up from 83.8%.
+  Adding this year's absences month by month, but no grades, it is 86.3% after 39 school
+  days, up from 84.9%, and 86.6% after 59. Most of the gain on the first day comes from
+  grades in middle school being kinder: with the same urgency, new ninth graders failed
+  1.8 points more often than others, and now .3 to .6. In Chicago, grades in core classes
+  [fell by a third of a grade
+  point](https://consortium.uchicago.edu/publications/hidden-risk-changes-gpa-across-transition-high-school)
+  from eighth to ninth grade. So a GPA below 2.5 from middle school is now a sign, where
+  one from high school has to be below 2.0. Before, 54% of the new ninth graders who went
+  on to fail the year had a sign on the first day, and now 79%, as many as in the other
+  grades. Of those with the new sign alone 9.1% failed the year, against 7.3% of older
+  students with a GPA of 1.7 to 2.0. Once there are grades, in Brazil, and on the US
+  transcripts, where neither thing is known, nothing got worse. Students from low-income
+  homes failed .2 to .4 points more often than others at the same school with the same
+  urgency, before and after.
+* **For new ninth graders, ask their middle schools.** In Chile the average and attendance
+  of grade 8 ranked 81% of them correctly, and the first fifth of that list held 58% of
+  those who later failed the year. Of the students nobody had a grade 8 record for, 14%
+  failed, against 8% of the others.
 * **Once there were marks, no group was left out.** Split by sex, town or country,
   boarding, home internet, mother's education and parents together or apart, no
   group in China or Portugal failed more often than its urgency suggested, beyond
@@ -229,16 +258,30 @@ was behind both, with 76.9%.
   high schools its gap is 2.2 points for Black students and 4.3 for Hispanic ones, where
   this list has 1.8 and 3.0. So use the list of the first days beside what teachers and
   counselors already know. These traits were used only for these checks.
+* **Gaps like these shrink fast once there are marks.** Before any mark, students at the
+  Open University in the UK (18,913 adults studying online) from the two most deprived
+  fifths of areas failed 5.3 points more often than everybody with the same urgency. After
+  a tenth of the work it was 2.4 points, after a quarter 1.3, at the middle .6 and after
+  three quarters .1. Students with a disability (5.2, 2.5, 1.1, .5 and -.1) and students
+  with schooling below A levels (7.4, 3.4, 1.8, .6 and .2) show the same. Nothing was known
+  about them before, so the first numbers are larger than at a US high school. Judged by
+  the result with the final exam, more is left at the middle: 1.5 points for deprived areas
+  and 2.8 for schooling below A levels. So the gap belongs mostly to the first weeks, and
+  opening new grades every week at the start closes more of it than any weight could.
 
 What this does not show:
 
-* How the list does at a US high school once there are marks. Whether the gaps
-  between groups above last until then is not known either, and nothing here says
-  anything about income. The US transcripts are also more than 20 years old.
-* Only the Brazilian records had attendance during the semester. Once grades were
-  known, absences added little there, and counting them for more did not improve the
-  list. Last year's attendance was known for less than half of the US high school
-  records.
+* How the list does at a US high school once there are marks, and whether the gaps
+  between groups shrink there as they did at the Open University. Nothing here says
+  anything about income in the US. The US transcripts are also more than 20 years old.
+* How much absences count beside grades at a US high school. Only the Brazilian records
+  had both during the semester. There absences were worth 13 points for all days missed
+  after the first quarter, 4 after the second and nothing after the third. The records
+  from Chile have absences by month but no grades during the year. Last year's attendance
+  was known for less than half of the US high school records.
+* Chile's schools give one average for the year and fewer students fail there (4% to 8%)
+  than in the US, so the size of the gains may differ, and a GPA was worked out from that
+  average.
 * Rio's city hall replaced the IDs and slightly changed the numbers before it
   published them for a data science challenge. They still hang together like real
   grades, but its schools can hardly be told apart, so that part may be mixed up.
@@ -251,11 +294,15 @@ What this does not show:
 The US transcripts are public: Bureau of Labor Statistics, U.S. Department of Labor.
 [National Longitudinal Survey of Youth 1997 cohort](https://www.nlsinfo.org/content/cohorts/nlsy97),
 1997-2023 (rounds 1-21). Produced and distributed by the Center for Human Resource
-Research (CHRR), The Ohio State University. Columbus, OH: 2026. What grade level and
-last year's absences are worth was also checked on the [yearly
-results](https://datosabiertos.mineduc.cl/rendimiento-por-estudiante-2/) of every
-secondary student in Chile, published by the Ministry of Education there. Added to last
-year's average, the two ranked 88.8% of a school's students correctly instead of 87.5%.
+Research (CHRR), The Ohio State University. Columbus, OH: 2026. The records from Chile
+are the ministry's [yearly
+results](https://datosabiertos.mineduc.cl/rendimiento-por-estudiante-2/), [monthly
+attendance](https://datosabiertos.mineduc.cl/asistencia-declarada-mensual-2/) and
+[low-income flag](https://datosabiertos.mineduc.cl/alumnos-preferentes-prioritarios-y-beneficiarios-sep/)
+for every secondary student (Centro de Estudios, Ministerio de Educación de Chile). The
+yearly results are for non-commercial use. On the years 2023 to 2025, grade level and last
+year's absences, added to last year's average, ranked 88.8% of a school's students
+correctly instead of 87.5%.
 The Portuguese records are the [UCI student performance
 data](https://archive.ics.uci.edu/dataset/320/student+performance). The Chinese
 ones were published for a [data visualization

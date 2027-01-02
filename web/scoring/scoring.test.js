@@ -245,8 +245,9 @@ test("urgency matches a hand count", () => {
   near(at([course(50), course(90)]), -Math.log(1 - chance(-10 + 0.1875 * 20)) - Math.log(1 - chance(30 - 0.1875 * 20)));
   // A GPA of 3.0 stands for 85, or 25 above passing, and is 40% of the usual level. One failed class takes off 5.
   near(at([course(60)], { prior: { gpa: 3, failedClasses: 1 } }), -Math.log(1 - chance(0.1875 * (0.4 * 25 - 5))));
-  // Missing a quarter of 45 days takes 10 * 0.2 off, times 45 / 50, times the square root of the half still to come.
-  near(at([course(60)], { daysAbsent: 11.25 }), -Math.log(1 - chance(-2 * 0.9 * Math.sqrt(0.5))));
+  // Missing a quarter of 45 days takes 40 * 0.2 off the usual level, times 45 / 65 for how many days that rests on.
+  const absent = (40 * 0.2 * 45) / 65;
+  near(at([course(60)], { daysAbsent: 11.25 }), -Math.log(1 - chance(0.1875 * -absent)));
   // Last semester's average of 70 stands in for the GPA. The class itself had 80, which is half of what is usual there.
   const last = (...marks) => ({ prior: { courses: marks.map((mark, k) => course(mark, k === 0 ? "Course" : "Another")) } });
   near(at([course(60)], last(80, 60)), -Math.log(1 - chance(0.1875 * (0.4 * 10 + 20) / 2)));
@@ -268,13 +269,25 @@ test("urgency matches a hand count", () => {
   // Three marks of 75 leave the usual level where it was, and each of them counts in full.
   near(blank(4, course(75), course(75), course(75)), -(3 + 2 * 0.1875) * Math.log(1 - chance(15)));
   // What the past says moves by 2 points for each grade level from the middle of 9 to 12,
-  const past = (over, more) => at([course(null)], { ...over, prior: { gpa: 2, ...more } });
+  const past = (over, more) => at([course(null)], { daysAbsent: null, ...over, prior: { gpa: 2, ...more } });
   for (const [gradeLevel, points] of [[9, -3], [10, -1], [11, 1], [12, 3], [8, 0], [null, 0]]) near(past({ gradeLevel }), -0.1875 * Math.log(1 - chance(15 + points)));
   // by 20 times last year's absences above 5%, counted up to 40%,
   for (const [attendanceRate, points] of [[1, 0], [0.95, 0], [0.85, 2], [0.6, 7], [0, 7]]) near(past({}, { attendanceRate }), -0.1875 * Math.log(1 - chance(15 - points)));
   // and by 1 for each class failed before last semester, at most 4. Together they add up.
   for (const [failedEarlier, points] of [[0, 0], [3, 3], [4, 4], [9, 4]]) near(past({}, { failedEarlier }), -0.1875 * Math.log(1 - chance(15 - points)));
   near(past({ gradeLevel: 9 }, { attendanceRate: 0.85, failedEarlier: 3 }), -0.1875 * Math.log(1 - chance(15 - 3 - 2 - 3)));
+  // A GPA from middle school counts 3 points lower, and so do marks from there.
+  near(past({ gradeLevel: 9 }, { fromMiddleSchool: true }), -0.1875 * Math.log(1 - chance(15 - 3 - 3)));
+  near(at([course(null, "New")], { prior: { ...last(80, 60).prior, fromMiddleSchool: true } }), -0.1875 * Math.log(1 - chance(10 - 3)));
+  // This semester's absences take all of it off a class without a mark, and no more than half of the days count.
+  near(past({ daysAbsent: 11.25 }), -0.1875 * Math.log(1 - chance(15 - absent)));
+  for (const daysAbsent of [22.5, 30, 45]) near(past({ daysAbsent }), -0.1875 * Math.log(1 - chance(15 - (40 * 0.45 * 45) / 65)));
+  // Last year's count for less with every day known this year, here 20 / 65.
+  near(past({ daysAbsent: 0 }, { attendanceRate: 0.85 }), -0.1875 * Math.log(1 - chance(15 - (2 * 20) / 65)));
+  // A percent of days present does the same. Half a semester is assumed when nobody says how many days it rests on.
+  near(past({ attendanceRate: 0.75 }), past({ daysAbsent: 11.25 }));
+  const undated = scoreAll([{ studentId: "x", gradeLevel: null, courses: [course(null)], attendanceRate: 0.75, prior: { gpa: 2 } }], { passingPercent: 60 }, RULESET);
+  near(undated.results[0].score, past({ daysAbsent: 11.25 }));
   // Once there are marks they count for as little as the past does, and without a past for nothing.
   near(at([course(60)], { gradeLevel: 9, prior: { gpa: 3, failedEarlier: 2 } }), -Math.log(1 - chance(0.1875 * 0.4 * (25 - 3 - 2))));
   near(at([course(60)], { gradeLevel: 9, prior: { failedEarlier: 2 } }), -Math.log(1 - 0.49));
@@ -688,6 +701,13 @@ test("shipped rules: a low GPA is a sign until half of the classes have a mark",
   assert.deepEqual(both.reasons.map((r) => [r.rule, r.values]), [["low_start", { gpa: 1.9, attendanceRate: 0.9 }]]);
   assert.deepEqual(strengths(real({ prior: { ...prior, gpa: 2 }, courses: [course(null)] }, 1)), []);
   assert.deepEqual(strengths(real({ prior: { ...prior, gpa: null }, courses: [course(null)] }, 1)), [], "an unknown GPA is no sign");
+});
+
+test("shipped rules: a GPA from middle school is a sign below 2.5", () => {
+  const signs = (gpa, fromMiddleSchool, ...list) => real({ prior: { gpa, attendanceRate: 0.98, failedClasses: null, fromMiddleSchool }, courses: list.map((mark, i) => course(mark, `Class ${i}`)) }, 1).reasons.map((r) => [r.code, r.values]);
+  assert.deepEqual(signs(2.4, true, null, null, 85), [["low_start", { gpa: 2.4, fromMiddleSchool: true }]]);
+  assert.deepEqual(signs(1.9, true, null), [["low_start", { gpa: 1.9, fromMiddleSchool: true }]], "once, though two rules fit");
+  for (const other of [signs(2.5, true, null), signs(2.4, false, null), signs(2.4, undefined, null), signs(null, true, null), signs(2.4, true, null, 85)]) assert.deepEqual(other, []);
 });
 
 test("shipped rules: a file with only this term's basics is enough", () => {

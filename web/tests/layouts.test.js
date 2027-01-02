@@ -207,6 +207,7 @@ test("a GPA out of 100 is read, and reads the same on the page", () => {
   assert.deepEqual(r.issues, []);
   assert.deepEqual(r.students.slice(0, 3).map((s) => gpaText(s.prior.gpa, true)), ["91.5", "62", "55 or lower"]);
   assert.equal(reasonText({ code: "low_start", values: { gpa: 1.35 } }, "semester", true), "Before this semester: 68.5 GPA");
+  assert.equal(reasonText({ code: "low_start", values: { gpa: 2.3, attendanceRate: 0.9, fromMiddleSchool: true } }), "In middle school: 2.3 GPA and 90% attendance");
   assert.equal(read("ID,Course,Score,GPA\n1,Art,80,3.1").settings.gpaOutOf100, undefined);
   // It stands for the same as the percent the scoring takes a 4 point GPA for.
   const first = (gpa) => scoreAll([{ studentId: "1", gradeLevel: 10, courses: [{ name: "Art", mark: null }], prior: { gpa } }], { schoolDaysElapsed: 1, termDays: 90, passingPercent: 60, listLength: 10 }, RULESET).results[0].score;

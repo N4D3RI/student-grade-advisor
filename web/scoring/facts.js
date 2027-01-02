@@ -14,6 +14,7 @@ export const FACTS = Object.freeze([
   "courses_low",
   "courses_close",
   "prior_gpa",
+  "middle_school_gpa",
   "prior_attendance_rate",
   "prior_failed_classes",
   "marked_share",
@@ -311,6 +312,7 @@ export function studentFacts(student, context, settings) {
     graded: courses.filter(({ read }) => read).length,
   });
   const known = (value) => (value === null ? UNKNOWN : exactly(value));
+  const middleSchool = prior.fromMiddleSchool === true;
 
   // The share of the semester's work behind a mark. Half is assumed when nobody said how
   // far along it is. A mark that started over, with nothing from before, rests on little.
@@ -335,11 +337,13 @@ export function studentFacts(student, context, settings) {
       gradeLevel: [9, 10, 11, 12].includes(student.gradeLevel) ? student.gradeLevel : null,
       absent: priorRate === null ? null : 1 - priorRate, // the share of last year's days that were missed
       failedEarlier, // classes failed before last semester
+      middleSchool, // whether the GPA and marks above are from middle school
     },
     // Share of the term still to come.
     remaining: 1 - gone,
-    // The school days an absence rate rests on, or null when nobody said.
-    daysKnown: attendance.values?.daysEnrolled ?? null,
+    // The school days this semester's absence rate rests on: none when it is not known, and
+    // half a semester when nobody said.
+    daysKnown: attendance.values === null ? 0 : attendance.values.daysEnrolled ?? termDays / 2,
     facts: {
       days_absent: attendance.days,
       absence_rate: attendance.rate,
@@ -347,6 +351,7 @@ export function studentFacts(student, context, settings) {
       courses_low: count(low),
       courses_close: count(close),
       prior_gpa: known(gpa),
+      middle_school_gpa: middleSchool ? known(gpa) : UNKNOWN,
       prior_attendance_rate: known(priorRate),
       prior_failed_classes: known(failedBefore.failedClasses),
       // The share of this semester's classes that have a mark, 0 when no class is known.
@@ -359,7 +364,8 @@ export function studentFacts(student, context, settings) {
       courses_failing: having(failing),
       courses_low: having(low),
       courses_close: having(low),
-      prior_gpa: { gpa },
+      prior_gpa: { gpa, ...(middleSchool && { fromMiddleSchool: true }) },
+      middle_school_gpa: { gpa, fromMiddleSchool: true },
       prior_attendance_rate: { attendanceRate: priorRate },
       prior_failed_classes: failedBefore,
     },

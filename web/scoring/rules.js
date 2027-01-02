@@ -15,11 +15,12 @@ const SEATTLE = "https://www.seattleschools.org/wp-content/uploads/2021/07/9th-G
 const AIR = "https://www.air.org/sites/default/files/2021-06/District-Guide-for-Creating-Indicators-for-Early-Warning-Systems-2016.pdf";
 const PITTSBURGH = "https://files.eric.ed.gov/fulltext/ED614901.pdf";
 const US_TRANSCRIPTS = "https://www.nlsinfo.org/content/cohorts/nlsy97";
+const CHILE = "https://datosabiertos.mineduc.cl/rendimiento-por-estudiante-2/";
 const CHICAGO = "https://www.attendanceworks.org/wp-content/uploads/2015/01/5-Key-Findings-MG-Final.pdf";
 
 export const RULESET = {
   id: "attendance-and-grades",
-  version: "14",
+  version: "15",
   status: "trial",
   target: "fails_any_course_v1",
   settings: {
@@ -90,8 +91,14 @@ export const RULESET = {
       // worth 1.9 points there and 2.0 in Chile, where the same students were followed
       // for three years.
       gradeLevel: 2,
+      // Off a GPA or marks from middle school, for a new ninth grader. Measured: 2.2 to
+      // 2.3 in Chile, where 2 to 3 gave the best order. In Chicago grades in core classes
+      // fell by a third of a grade point from eighth to ninth grade, and by twice that in
+      // the other classes, which is 3 to 8 points here and includes the grade level above.
+      middleSchool: 3,
       // Off it if all of last year was missed. Measured: 19 to 30 in the US. In Chile
-      // 10 to 25 gave the best order. absenceFrom below applies here too.
+      // 10 to 25 gave the best order. It counts for half once absenceDays school days of
+      // this year are known, and for less after that. absenceFrom below applies here too.
       lastAbsence: 20,
       lastAbsenceMax: 0.4, // no more than this share counts
       // Off it for each class failed before last semester. Measured: 0.8 to 1.2 at US
@@ -113,11 +120,16 @@ export const RULESET = {
       // one or two in a small class say little.
       hardClass: 8,
       hardClassSteady: 2,
-      // Off every mark if all days were missed, less as the term ends: 7 at
-      // midterm. Measured there in Brazil: 4 to 11.
-      absence: 10,
+      // Off the usual level if all days so far were missed, once many days are known. Set in
+      // Chile, where 20 school days of absences were worth 12 to 14 points, 40 days 20 to 22
+      // and 90 days 28 to 32, next to last year's average and with no marks known. Once
+      // there are marks it only counts through the pull above. That fits Brazil, where
+      // absences were worth 13 points beside the marks after a quarter of the year, 4 at
+      // the middle and nothing after three quarters.
+      absence: 40,
       absenceFrom: 0.05, // absences up to this share cost nothing
-      absenceDays: 5, // a rate counts for half after this many school days, and for more with every day after
+      absenceMax: 0.5, // no more than this share counts
+      absenceDays: 20, // a rate counts for half after this many school days, and for more with every day after
       // How far a mark still moves: 3 points at the end, 12 at the start. At
       // midterm that is 7.5. Measured: 5.2 in China, 6.4 to 8.7 in Brazil, 9 at
       // a British university.
@@ -267,6 +279,23 @@ export const RULESET = {
         kind: "research",
         url: US_TRANSCRIPTS,
         note: "On US high school transcripts 41% of the students with a GPA below 2.0 who had failed nothing the semester before went on to fail a class, against 27% of all students. With nothing but the GPA known it was 63%. Last year's attendance made little difference next to it.",
+      },
+    },
+    {
+      id: "low_middle_school_gpa",
+      code: "low_start",
+      list: "grades",
+      strength: "some",
+      required: false,
+      when: [
+        { fact: "middle_school_gpa", op: "below", value: 2.5 },
+        // As above.
+        { fact: "marked_share", op: "below", value: 0.5 },
+      ],
+      basis: {
+        kind: "research",
+        url: CHILE,
+        note: "Grades fall from middle to high school. In Chile new ninth graders whose average in eighth grade stood for a GPA of 2.3 to 2.6 failed the year about as often as older students with one of 1.7 to 2.0.",
       },
     },
   ],

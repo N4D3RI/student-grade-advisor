@@ -1,7 +1,7 @@
 // The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
-import { BEYOND, absenceText, checkText, gpaText, markText, missingText, neededToPass, nextStep, reasonText } from "./advice.js";
+import { BEYOND, absenceText, checkText, gpaText, markText, missingText, neededToPass, nextStep, reasonText, unknownNewcomers } from "./advice.js";
 import { backtest, backtestText, settled, verdict } from "./backtest.js";
 import { CHANGES, allChanges, isFailing } from "./changes.js";
 import { EARLIER, FIELDS, failCodesIn, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
@@ -16,7 +16,7 @@ import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring } from "./roster.js";
 import { sampleFiles, sampleFinals } from "./sample.js";
-import { betweenSemesters, guessSchoolDays, guessSpring, mostlyFall, sameSpring, semesterOf } from "./schoolyear.js";
+import { betweenSemesters, guessSchoolDays, guessSpring, mostlyFall, newToHighSchool, sameSpring, semesterOf } from "./schoolyear.js";
 import { classColumns, useClassColumns } from "./wide.js";
 import { isWorkbook, readWorkbook } from "./xlsx.js";
 import { RULESET } from "../scoring/rules.js";
@@ -40,6 +40,8 @@ const ORDER = {
   grades: "Those a check-in can still help the most come first.",
   beyond: `${BEYOND} The most urgent come first.`,
 };
+// How many points of 100 less a GPA from middle school counts for.
+const MIDDLE_SCHOOL = RULESET.settings.urgency.middleSchool;
 const MB = 1024 * 1024;
 const largest = (name) => (name.toLowerCase().endsWith(".json") ? 200 : 20);
 
@@ -564,10 +566,11 @@ function checkPage() {
     updates.push(() => (averaged.hidden = !(table.mapping.earlierGrade >= 0 || table.periods?.earlier.length)));
     const older = h("p", { className: "small soft" });
     updates.push(() => {
-      const { rows: old, later, from, to } = table.past ?? {};
+      const { rows: old, later, from, to, middleSchool } = table.past ?? {};
       older.hidden = !table.past;
       older.textContent = [
         old?.size && (isFinal ? "Grades from earlier school years are not used."
+          : middleSchool ? `Everyone in this file is in grade 8 or below, so it is read as a middle school's file from ${to}. What it says counts as last year's.`
           : `Grades from ${from === to ? to : `${from} to ${to}`} are from before this school year. They tell how last ${spanOf(settings)} ended, how many classes a student failed before it, and a GPA if the files have none.`),
         later?.size && `${plural(later.size, "row")} from after this school year ${later.size === 1 ? "is" : "are"} left out.`,
       ].filter(Boolean).join(" ");
@@ -964,11 +967,13 @@ function fileNotices() {
   const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
   const early = !has.grades && (!has.attendance || students.some((s) => s.courses.length));
   return [
-    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on earlier grades and attendance, and it misses more students than it will later. In tests on US high school and college records it also placed Black, Hispanic and international students and those in bilingual programs too low, so go by what you and their teachers know as well.`)),
+    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on earlier grades and attendance, and it misses more students than it will later. In tests on US high school and college records it also placed Black, Hispanic and international students and those in bilingual programs too low, so go by what you and their teachers know as well. Open new grades every week at the start: on records from a university in the UK, gaps like these were half as large after the first tenth of the semester's work.`)),
+    early && aboutNewcomers() && h("div", { className: "notice" }, h("p", {}, aboutNewcomers())),
     absent && !early && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
     issueList(issues),
   ];
 }
+const aboutNewcomers = () => (newToHighSchool(state.roster.settings) ? unknownNewcomers(state.roster.students) : "");
 const issueList = (issues) =>
   issues.length > 0 &&
   h("details", { className: "notice" }, h("summary", {}, `${plural(issues.length, "thing")} in your files to look at`), h("ul", {}, issues.slice(0, 200).map((i) => h("li", {}, i))), issues.length > 200 && h("p", {}, `And ${issues.length - 200} more.`));
@@ -978,12 +983,15 @@ const issueList = (issues) =>
 function unknownTexts(all) {
   const { has, settings } = state.roster;
   const unknown = all.filter((e) => e.result.level === "not_enough_data");
-  const fresh = unknown.filter((e) => e.result.score === null).length;
+  const nothing = unknown.filter((e) => e.result.score === null);
+  const fresh = nothing.length;
   if (has.grades || fresh > all.length / 2) return [unknown.length > 0 && `${plural(unknown.length, "student")} ${unknown.length === 1 ? "has" : "have"} too little information to judge.`];
   const fine = unknown.length - fresh;
+  // The notice at the top is about the 9th graders, when there are many.
+  const more = aboutNewcomers() ? nothing.filter((e) => e.student.gradeLevel !== 9).length : fresh;
   return [
     fine > 0 && `${plural(fine, "other student")} had no warning sign before this ${spanOf(settings)}.`,
-    fresh > 0 && `${plural(fresh, "student")} ${fresh === 1 ? "has" : "have"} no earlier records. If they are new, ask their last school for grades and attendance.`,
+    more > 0 && `${plural(more, "student")} ${more === 1 ? "has" : "have"} no earlier records. If they are new, ask their last school for grades and attendance.`,
   ];
 }
 
@@ -1283,7 +1291,7 @@ function studentPage(index) {
     h("h2", {}, "Records"),
     h("p", {}, absenceText({ rate: absenceRate(student, settings.schoolDays), daysAbsent: student.daysAbsent, daysEnrolled })),
     student.courses.length > 0 && h("table", {}, h("tbody", {}, student.courses.map((c) => h("tr", {}, h("th", { scope: "row" }, c.name), h("td", {}, checkedNote(c), earlierNote(c), markText(c.mark)))))),
-    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${gpaText(student.prior.gpa, settings.gpaOutOf100)}`),
+    student.prior?.gpa != null && h("p", { className: "after" }, `GPA before this ${spanOf(settings)}: ${gpaText(student.prior.gpa, settings.gpaOutOf100)}${student.prior.fromMiddleSchool ? `. It is from middle school, where grades tend to be higher, so it counts for ${settings.gpaOutOf100 ? `${MIDDLE_SCHOOL} points` : MIDDLE_SCHOOL / 10} less.` : ""}`),
     prior?.attendanceRate != null && h("p", { className: "after" }, `Attendance before this ${spanOf(settings)}: ${Math.round(prior.attendanceRate * 1000) / 10}%`),
     lastGrades.length > 0 && h("p", { className: "after" }, `Grades last ${spanOf(settings)}: ${lastGrades.map((c) => `${c.name} (${markText(c.mark)})`).join(", ")}`),
     prior?.failedEarlier > 0 && h("p", { className: "after" }, `Classes failed before last ${spanOf(settings)}: ${prior.failedEarlier}`),

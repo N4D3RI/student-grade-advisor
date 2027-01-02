@@ -534,6 +534,17 @@ test("records: last term's records count this term, unless they are old or the f
   assert.equal(prior(spring("2027-02-01", [",Classes Failed", ",2"])).failedClasses, 2);
 });
 
+test("records: a 9th grader who was here last term has no grades from middle school", () => {
+  const records = [];
+  const open = (term, recordsDate, rows) => {
+    const roster = read(["ID,Grade Level,Course,Score,GPA", ...rows].join("\n"), { ...SETTINGS, term, termEnds: "", recordsDate });
+    log.addPredictions(records, log.forThisTerm(roster, records), score(roster));
+    return log.forThisTerm(roster, records).students.map((s) => Boolean(s.prior.fromMiddleSchool));
+  };
+  open("Spring 2026", "2026-05-20", ["1,9,Algebra,40,1"]);
+  assert.deepEqual(open("Fall 2026", "2026-08-20", ["1,9,Algebra,,1", "2,9,Algebra,,1"]), [false, true]);
+});
+
 test("records: attendance and failed classes from earlier terms carry over", () => {
   const records = [];
   const open = (term, recordsDate, days) => {

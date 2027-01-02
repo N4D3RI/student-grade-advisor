@@ -77,7 +77,7 @@ test("whole year: it runs from August to June, so its days, name and grading per
   assert.equal(guessSchoolDays({ recordsDate: "2027-04-02" }), 52, "a semester starts over");
   assert.equal(passed("2027-06-01", { termEnds: "2027-06-18" }), 163);
   assert.equal(passed("2026-10-01", { termEnds: "2027-06-18" }), 27, "the last day is too far away to count back from");
-  assert.deepEqual(["2026-08-01", "2027-01-10", "2027-07-31", "2099-09-01"].map((d) => semesterOf(d, true)), ["2026-27", "2026-27", "2026-27", "2099-00"]);
+  assert.deepEqual(["2026-07-10", "2027-01-10", "2027-07-09", "2099-09-01"].map((d) => semesterOf(d, true)), ["2026-27", "2026-27", "2026-27", "2099-00"]);
 
   const absences = readTable("a.csv", "ID,Absence Date\n1,8/27/2026\n2,3/1/2027");
   assert.deepEqual([true, false].map((wholeYear) => guessStart([absences], { recordsDate: "2027-04-02", wholeYear })), ["2026-08-27", "2027-01-20"]);

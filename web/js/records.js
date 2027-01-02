@@ -141,6 +141,8 @@ export function forThisTerm(roster, records) {
     const before = failedEarlier(studentId);
     return {
       ...prior,
+      // A 9th grader who was here last term repeats the grade, or came during the year.
+      ...(prior.fromMiddleSchool && last.inputs.gradeLevel >= 9 && { fromMiddleSchool: false }),
       ...(before !== null && { failedEarlier: prior.failedEarlier ?? before }),
       attendanceRate: prior.attendanceRate ?? (missed === null ? null : Number((1 - missed).toFixed(4))),
       failedClasses: prior.failedClasses ?? outcome?.coursesFailed ?? null,

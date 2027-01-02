@@ -1,9 +1,9 @@
 // Works out which column holds what. The counselor always sees and can change the result.
 
-import { FAILED, cell, isCode, isGrade, isLetter, isPercent, largest, percents, plain } from "./cells.js";
+import { FAILED, cell, isCode, isGrade, isLetter, isPercent, largest, levelIn, percents, plain } from "./cells.js";
 import { FileProblem, parseCsv } from "./csv.js";
 import { dateReader } from "./days.js";
-import { namesWholeYear, periodOf, placesOf, planPeriods, schoolYearIn } from "./schoolyear.js";
+import { namesWholeYear, newToHighSchool, periodOf, placesOf, planPeriods, schoolYearIn } from "./schoolyear.js";
 import { classColumns, hasClassColumns, useClassColumns } from "./wide.js";
 
 // Better than nothing for telling one class from another.
@@ -182,8 +182,9 @@ const periodsIn = (table) => (table.mapping.period >= 0 ? periodRows(table) : pe
 // Sorts the rows of a file that says which school year each is from. null when all are from this one,
 // or else `rows` has those from earlier years, each with the year it began in, `later` any from after the
 // date of the records, `now` the year this one began in, and `from` and `to` name the first and the last
-// earlier year. usePeriods() adds `ended`, for a file whose grades from this year don't count either.
-function otherYears(table, { date = "", over = false, final = false }) {
+// earlier year, and `middleSchool` says that the file is a middle school's. usePeriods() adds `ended`,
+// for a file whose grades from this year don't count either.
+function otherYears(table, { date = "", over = false, final = false, wholeYear = false }) {
   const { headers, rows, mapping: m } = table;
   const said = new Map();
   const reader = (i) => {
@@ -199,6 +200,9 @@ function otherYears(table, { date = "", over = false, final = false }) {
   }
   const day = date.slice(5);
   const begun = date ? Number(date.slice(0, 4)) - (day < "07-01" ? 1 : 0) : null;
+  // High schools get files about their new 9th graders. When nobody in one is past 8th grade, it is from last year.
+  const middleSchool = !said.size && !over && !final && newToHighSchool({ recordsDate: date, wholeYear }) && allInMiddleSchool(table);
+  if (middleSchool) for (const row of rows) said.set(row, { text: "", begins: begun - 1 });
   // A year alone is the one a school year begins or ends in, depending on the system. When the newest
   // is the one this school year began in, it is either this one or the last. The last has grades of its
   // second semester. Without grading periods, a file that goes back further is a transcript, which has
@@ -224,7 +228,12 @@ function otherYears(table, { date = "", over = false, final = false }) {
   const inOrder = past.map(([, y]) => y).sort((a, b) => beginsOf(a) - beginsOf(b));
   // A term ID means nothing to a reader.
   const nameIt = (y) => y && (/20\d\d/.test(y.text) ? y.text : `${y.begins}-${String(y.begins + 1).slice(2)}`);
-  return { rows: new Map(past.map(([row, y]) => [row, beginsOf(y)])), later, now, from: nameIt(inOrder[0]), to: nameIt(inOrder.at(-1)) };
+  return { rows: new Map(past.map(([row, y]) => [row, beginsOf(y)])), later, now, from: nameIt(inOrder[0]), to: nameIt(inOrder.at(-1)), middleSchool };
+}
+
+function allInMiddleSchool({ rows, mapping: m }) {
+  const levels = rows.map((r) => cell(r, m.gradeLevel)).filter(Boolean).map(levelIn);
+  return levels.length >= 0.9 * rows.length && levels.every((n) => n !== null && n <= 8) && levels.includes(8);
 }
 
 // For final grades, which are about this year alone.
@@ -424,4 +433,4 @@ export function mappingProblems(tables, settings, all = tables) {
 }
 
 export const needsSchoolDays = (tables) =>
-  tables.some((t) => (t.mapping.daysAbsent >= 0 || t.mapping.attendanceRate >= 0) && t.mapping.daysEnrolled < 0);
+  tables.some((t) => (t.mapping.daysAbsent >= 0 || t.mapping.attendanceRate >= 0) && t.mapping.daysEnrolled < 0 && thisYear(t).rows.length > 0);
