@@ -25,6 +25,15 @@ export const inOrder = (a, b) => compareBy((r) => r.order)(a, b) || compareBy(by
 // came back with every new file, ten check-ins a week went to the same few names all semester.
 export const WEEKS_ASIDE = 6;
 
+// From how many days on, and how many of 10 students on a list from records this old would no longer be
+// on one from new records. Tests in scoring/README.md.
+const OUTDATED = [[42, 7], [28, 6], [14, 5], [7, 3]];
+export function outdated(recordsDate, today) {
+  const days = (Date.parse(today) - Date.parse(recordsDate)) / 864e5;
+  const [, others] = OUTDATED.find(([from]) => days >= from) ?? [];
+  return others ? { weeks: Math.floor(days / 7), others } : null;
+}
+
 // True when the newest records show a class failing that was not failing when the student was seen.
 function failsAnotherClass(before, now) {
   const failing = ({ inputs }) => marksIn(inputs).filter((c) => isFailing(c.mark, inputs.passingPercent)).map((c) => c.name);

@@ -15,7 +15,7 @@ import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, semestersIn,
 import { SHORTEST, canLock, lockText, newLock, readLocked, unlock } from "./lock.js";
 import { listsAssignments, missingRows, tellsMissing } from "./missing.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, usualTermDays, withRestart } from "./periods.js";
-import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
+import { WEEKS_ASIDE, byAttendance, inOrder, outdated, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
 import { CAUTION, percent, percentChange, semesterResults, summaryText } from "./results.js";
 import { absenceRate, buildRoster, forScoring } from "./roster.js";
@@ -1034,6 +1034,11 @@ const trialNotice = () =>
   state.scorer.status !== "active" &&
   h("div", { className: "notice" }, h("p", {}, h("strong", {}, "These rules are on trial. "), "They did well on past records from schools in China, Portugal and Brazil, and for the first day of a semester on transcripts from US high schools. They have not been tested at a US school once there are grades, and some cutoffs are judgment calls. The next steps come from trials of other programs. Do not rely on this list for real students yet. ", aboutLink()));
 
+function ageNotice() {
+  const old = outdated(state.roster.settings.recordsDate, today());
+  return old && h("div", { className: "notice" }, h("p", {}, h("strong", {}, `These records are ${old.weeks === 1 ? "a week" : `${old.weeks} weeks`} old. `), `In tests, about ${old.others} of 10 students on such a list would no longer be on one from new records. Open newer records if you can.`));
+}
+
 // Schools that grade by quarter start grades over partway through the semester. Taking a few days of
 // grades for the whole semester would put the wrong students first, so the counselor is told or asked.
 function restartNotice() {
@@ -1211,6 +1216,7 @@ function weekPage() {
     state.expected > 0 && h("p", { className: "soft" }, `About ${plural(state.expected, "student")} will fail a class, going by `, button(`your past ${spanOf(state.roster.settings)}s`, () => show({ page: "results" }), "link"), "."),
     since && h("p", { className: "soft" }, `Since ${niceDate(since)}: ${Object.entries(CHANGES).map(([kind, title]) => `${[...byStudent.values()].filter((c) => c.kind === kind).length} ${title.toLowerCase()}`).join(", ")}.`),
     trialNotice(),
+    ageNotice(),
     restartNotice(),
     ...fileNotices(),
     gradesToCheck(all),

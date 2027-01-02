@@ -36,7 +36,7 @@ export const ABOUT = [
       steps: [
         "Ask your district for its permission and for one export of stored grades from the last two school years. Student IDs are enough, names can be left out.",
         "Open it under “Test a past semester” on the first page. It compares this list with a simple one, and both with who failed a class in the end.",
-        "If it does better at your school, let one counselor use it for a semester next to what the school does now. “Semester results” then shows how often it was right.",
+        "If it does better at your school, let one counselor use it for a semester next to what the school does now, with a new export every week or two. “Semester results” then shows how often it was right.",
         "In August, ask your middle schools for the GPA and attendance of your new 9th graders. Your own records say nothing about them yet.",
       ],
     }],

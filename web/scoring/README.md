@@ -434,7 +434,26 @@ One result is that a student whose marks get worse can move down the list, becau
 help can then change less. Their `score` still goes up, and once they are marked
 `beyond` they belong to the students a page lists apart.
 
-Others have found the same pattern. In a [trial with 53,000 US college
+**The list ages fast**, because it looks for students near the line and those change.
+The table compares a list of 10 from old records with one from new records, in weeks 7
+to 15 of 18, in 140 made-up schools. The two rows from real students are 60 moments in 19
+courses at the Open University, with a tenth of the students on the list and time counted
+in shares of a semester. An old list still names students who fail, 89% to 92% in the
+made-up schools, but more of those nobody can get through any more. So the website says it
+when its records are a week old or more.
+
+| Age of the records, in weeks | 1 | 2 | 3 | 4 | 6 |
+| --- | --- | --- | --- | --- | --- |
+| Of 10 students, still on a list from new records | 6.9 | 5.5 | 4.5 | 3.7 | 2.7 |
+| The same at the Open University | | 5.1 | | 3.6 | |
+| Failing students who then pass everything, if a check-in adds 10 points to later work | -13% | -24% | -31% | -36% | -42% |
+| The same at the Open University | | -23% | | -37% | |
+
+In Rio, a list of 10% without the newest quarter of grades turned around 28% and 29%
+fewer. Counting help only from today on, and not from the day of the records, made old
+lists better in the made-up schools but not in Rio, so that was dropped.
+
+Others have found the same pattern in whom help reaches. In a [trial with 53,000 US college
 students](https://arxiv.org/abs/2310.08672), reminding those least likely to act
 did very poorly, and starting with those in the middle did best. In a [trial in 73
 US high schools](https://ies.ed.gov/use-work/resource-library/report/impact-study/getting-students-track-graduation-impacts-early-warning-intervention-and-monitoring-system-after-one),

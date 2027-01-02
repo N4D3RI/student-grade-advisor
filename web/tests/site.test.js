@@ -9,7 +9,7 @@ import { guessMapping, mappingProblems, readTable, usePeriods } from "../js/colu
 import { decode, parseCsv } from "../js/csv.js";
 import { allChanges, compare } from "../js/changes.js";
 import { contextOf, earlierMarks, guessRestart, marksIn, mayHaveStartedOver, periodDays, periodOver, restartSince, withRestart } from "../js/periods.js";
-import { byAttendance, byGrades, inOrder, weekStart, weeklyPlan } from "../js/plan.js";
+import { byAttendance, byGrades, inOrder, outdated, weekStart, weeklyPlan } from "../js/plan.js";
 import * as log from "../js/records.js";
 import { percentChange, semesterResults, summaryText } from "../js/results.js";
 import { buildRoster, forScoring } from "../js/roster.js";
@@ -737,6 +737,15 @@ test("changes: compares with the last records of the same term, and lists who is
 
 test("week: starts on Monday, across a new year", () => {
   assert.deepEqual(["2026-12-28", "2026-12-31", "2027-01-03", "2027-01-04"].map(weekStart), ["2026-12-28", "2026-12-28", "2026-12-28", "2027-01-04"]);
+});
+
+test("the page says when its records are old, with the numbers from the scoring's README", () => {
+  const on = (day) => outdated("2026-11-02", day);
+  assert.equal(on("2026-11-02"), null);
+  assert.equal(on("2026-11-08"), null);
+  assert.deepEqual(["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30", "2026-12-14"].map((day) => on(day).weeks), [1, 2, 3, 4, 6]);
+  const still = readFileSync(new URL("../scoring/README.md", import.meta.url), "utf8").match(/Of 10 students, still on a list from new records \|(.*)\|/)[1].split("|").map(Number);
+  for (const [i, day] of ["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30", "2026-12-14"].entries()) assert.ok(Math.abs(10 - still[i] - on(day).others) <= 0.5, `${day} ${still[i]}`);
 });
 
 test("week: keeps the scoring order, the size asked for, and gives others a turn", () => {
