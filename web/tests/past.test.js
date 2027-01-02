@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { backtest, backtestText, settled } from "../js/backtest.js";
 import { hasSemesters, mappingProblems, onlyThisYear, readTable, usePeriods } from "../js/columns.js";
+import { unknownNewcomers } from "../js/advice.js";
 import { finalGradesIn } from "../js/past.js";
 import { contextOf } from "../js/periods.js";
 import { buildRoster, forScoring } from "../js/roster.js";
@@ -236,4 +237,57 @@ test("scoring uses what past grades say", () => {
   const roster = read(STORED.join("\n"));
   const { prior } = forScoring(student(roster, "101"));
   assert.deepEqual([prior.gpa, prior.failedEarlier, prior.courses.length], [2, 3, 3]);
+});
+
+test("what is known about a new 9th grader in the fall is from middle school", () => {
+  const GPAS = "Student ID,Grade Level,GPA\n1,9,2.3\n2,10,2.3\n3,9,";
+  const flagged = (csvs, over) => read(csvs, over).students.filter((s) => s.prior.fromMiddleSchool).map((s) => s.studentId);
+  for (const recordsDate of ["2026-07-15", "2026-08-20", "2026-11-30"]) assert.deepEqual(flagged(GPAS, { recordsDate }), ["1"], recordsDate);
+  for (const recordsDate of ["2026-12-01", "2027-02-01", "2027-05-20", "2026-07-09"]) assert.deepEqual(flagged(GPAS, { recordsDate }), [], recordsDate);
+  assert.deepEqual(flagged(GPAS, { recordsDate: "2027-02-01", wholeYear: true }), ["1"], "where a grade covers the whole year");
+  // Somebody who repeats 9th grade has grades from high school.
+  const grades = ["Student ID,School Year,Grade Level,Course,Final Grade", ...[1, 2].flatMap((id) => ["Math", "English", "Art"].map((c) => `${id},2025-26,${id === 1 ? 8 : 9},${c},D`))].join("\n");
+  assert.deepEqual(flagged([grades, "Student ID,Grade Level,Course\n1,9,Algebra\n2,9,Algebra"]), ["1"]);
+});
+
+test("a middle school's file about its 8th graders is last year's", () => {
+  const schedule = "Student ID,Grade Level,Course\n1,9,Algebra\n2,9,Algebra\n3,10,Geometry";
+  const prior = (csv, over) => student(read([schedule, csv], over), "1").prior;
+  for (const [columns, row, rate] of [
+    ["GPA,Attendance Rate", "2.3,88%", 0.88],
+    ["GPA,Attendance last year", "2.3,88%", 0.88],
+    ["GPA,Days Absent,Days Enrolled", "2.3,18,180", 0.9],
+    ["GPA,Days Absent", "2.3,44", 0.75],
+    ["GPA", "2.3", null],
+  ]) {
+    const roster = read([schedule, `Student ID,Grade Level,${columns}\n1,8,${row}\n9,8,${row}\n8,7,${row}`]);
+    const { daysAbsent, attendanceRate, gradeLevel, prior: p } = student(roster, "1");
+    assert.deepEqual([daysAbsent, attendanceRate, gradeLevel, p.gpa, p.attendanceRate, p.fromMiddleSchool], [null, null, 9, 2.3, rate, true], columns);
+    assert.deepEqual([ids(roster), roster.has], [["1", "2", "3"], { grades: false, attendance: false }], columns);
+    assert.ok(roster.issues[0].startsWith("2 students only in grades from earlier school years"), columns);
+  }
+  // By itself it is about the students who start 9th grade now.
+  const alone = read("Student ID,Grade Level,Course,Final Grade\n1,8,Math 8,F\n1,8,ELA 8,C\n1,8,Art,B\n2,7,Math 7,F\n2,7,ELA 7,F\n2,7,Art,F");
+  assert.deepEqual([ids(alone), student(alone, "1").gradeLevel, student(alone, "1").courses, before(alone, "1")], [["1"], 9, [], [{ "Math 8": "F", "ELA 8": "C", Art: "B" }, null, 1.67]]);
+  // In the spring, and with 9th graders in it, a file is from this semester.
+  assert.equal(prior("Student ID,Grade Level,GPA,Attendance Rate\n1,8,2.3,88%", { recordsDate: "2027-03-01" }).attendanceRate, null);
+  assert.equal(prior("Student ID,Grade Level,GPA,Attendance Rate\n1,8,2.3,88%\n3,10,2.3,88%").attendanceRate, null);
+});
+
+test("days missed last year count as last year's attendance", () => {
+  const csv = (columns, ...rows) => [`Student ID,School Year,Grade Level,${columns}`, ...rows].join("\n");
+  const rate = (text) => student(read([text, "Student ID,Course\n1,Algebra"]), "1").prior.attendanceRate;
+  assert.equal(rate(csv("Days Absent,Days Enrolled", "1,2025-26,10,18,180", "1,2024-25,9,90,180")), 0.9);
+  // Days missed in a class say nothing without the days they are out of.
+  assert.equal(rate(csv("Course,Final Grade,Days Absent", "1,2025-26,10,Art,80,9")), null);
+  assert.equal(rate(csv("Course,Final Grade,Days Absent,Days Enrolled", "1,2025-26,10,Art,80,9,90", "1,2025-26,10,Math,80,18,90")), 0.85);
+});
+
+test("new 9th graders without earlier grades are pointed out when there are many", () => {
+  const ninth = (n, gpa) => Array.from({ length: n }, () => ({ gradeLevel: 9, prior: { gpa, failedClasses: null, courses: [] } }));
+  const older = { gradeLevel: 10, prior: { gpa: null, failedClasses: null, courses: [] } };
+  assert.equal(unknownNewcomers([...ninth(4, null), older, older]), "");
+  assert.equal(unknownNewcomers([...ninth(20, 3), ...ninth(6, null)]), "");
+  assert.ok(unknownNewcomers([...ninth(10, 3), ...ninth(5, null)]).startsWith("There are no earlier grades for 5 of the 15 students in grade 9,"));
+  assert.ok(unknownNewcomers(ninth(30, null)).startsWith("There are no earlier grades for the 30 students in grade 9,"));
 });

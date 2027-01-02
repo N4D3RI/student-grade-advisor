@@ -23,12 +23,21 @@ const WORDING = {
   missed_days: absenceText,
   close_to_failing: (v) => `Close to failing ${v.courses.length} of ${classes(v.graded)}: ${list(v.courses)}`,
   failed_last_term: (v, span) => (v.classes ? `Failing ${v.classes.length === 1 ? "grade" : "grades"} in ${classes(v.classes.length)} last ${span}: ${list(v.classes)}` : `Failed ${classes(v.failedClasses)} last ${span}`),
-  low_start: (v, span, outOf100) => `Before this ${span}: ${gpaText(v.gpa, outOf100)} GPA${v.attendanceRate === undefined ? "" : ` and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`}`,
+  low_start: (v, span, outOf100) => `${v.fromMiddleSchool ? "In middle school" : `Before this ${span}`}: ${gpaText(v.gpa, outOf100)} GPA${v.attendanceRate === undefined ? "" : ` and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`}`,
 };
 
 // `span` is what a final grade covers, a semester or a school year.
 export const reasonText = (reason, span = "semester", gpaOutOf100 = false) =>
   Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values, span, gpaOutOf100) : "Another warning sign in these records";
+
+// Before there are grades, new 9th graders without earlier ones can't be placed on the list. Returns
+// what to do about it, or "" when that is a few at most.
+export function unknownNewcomers(students) {
+  const ninth = students.filter((s) => s.gradeLevel === 9);
+  const unknown = ninth.filter(({ prior: p }) => p.gpa === null && p.failedClasses === null && !p.courses.length).length;
+  if (unknown < 5 || unknown < ninth.length / 4) return "";
+  return `There are no earlier grades for ${unknown === ninth.length ? `the ${unknown}` : `${unknown} of the ${ninth.length}`} students in grade 9, so the list can't place them yet. Ask their middle schools for last year's GPA and attendance, and open that file as well. On records from Chile, the first fifth of a list made from these two held 58% of the 9th graders who later failed the year.`;
+}
 
 // One line for each class that is failing or close to it. Scoring assumes work is spread
 // evenly over the semester, so these are rough.

@@ -3,13 +3,13 @@
 
 import { semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
-import { FAILED, NOT_GRADED, NO_GRADE, largest, plain } from "./cells.js";
+import { FAILED, NOT_GRADED, NO_GRADE, largest, levelIn, plain } from "./cells.js";
 import { EARLIER, failCodesIn, gradesInPast, hasData, meetsIn, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
 import { usePast } from "./past.js";
 import { periodDays } from "./periods.js";
-import { guessSchoolDays, termLength, weekdaysAfter } from "./schoolyear.js";
+import { guessSchoolDays, newToHighSchool, termLength, weekdaysAfter } from "./schoolyear.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
 
@@ -48,17 +48,10 @@ function number(text) {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : null;
 }
 
-// The grade level in a cell, such as "9", "09", "9th grade" or "Freshman", or null.
-function levelIn(text) {
-  const named = ["freshman", "sophomore", "junior", "senior"].indexOf(text.toLowerCase());
-  const level = named >= 0 ? 9 + named : Number(/^(?:grade\s*)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*grade)?$/i.exec(text)?.[1]);
-  return level >= 1 && level <= 12 ? level : null;
-}
-
 // Each student has the shape the scoring module takes, plus a name and the ID as written, which
 // scoring never sees:
 // { studentId, shownId, name, gradeLevel, daysEnrolled, daysAbsent, attendanceRate,
-//   courses: [{ name, mark, earlier }], prior: { gpa, attendanceRate, failedClasses, courses } }
+//   courses: [{ name, mark, earlier }], prior: { gpa, attendanceRate, failedClasses, courses, fromMiddleSchool } }
 // A mark is a number from 0 to 120, a letter, or null. Unknown is null, never 0. `earlier` is only
 // there when the files have grades from finished grading periods of this semester.
 export function buildRoster(tables, given) {
@@ -150,6 +143,11 @@ export function buildRoster(tables, given) {
       s.name ||= name;
       if (table.past?.rows.has(row)) {
         readPast(row, s, get, table.past.rows.get(row), inPast(row), unread, gpaScale && priors.gpa);
+        if (table.past.rows.get(row) === table.past.now - 1) {
+          past.get(s).attended.push(attendedLastYear(row, get, rateScale, m.course < 0 && m.period < 0));
+          readPrior("failedClasses", priors.failedClasses, row, s, get, report);
+          readLastAttendance(row, s, get, report, lastYear);
+        }
         continue;
       }
       here.any.add(s);
@@ -226,7 +224,7 @@ export function buildRoster(tables, given) {
 
   // A row from an earlier school year. Its grade level is the one from then.
   function readPast(row, s, get, year, places, unread, gpaIn) {
-    if (!past.has(s)) past.set(s, { grades: [], gpas: new Set(), year: 0, levels: new Map() });
+    if (!past.has(s)) past.set(s, { grades: [], gpas: new Set(), attended: [], year: 0, levels: new Map() });
     const known = past.get(s);
     for (const { column, ...place } of places) {
       const text = get(row, column).toUpperCase();
@@ -241,6 +239,21 @@ export function buildRoster(tables, given) {
     if (level) known.levels.set(level, (known.levels.get(level) ?? 0) + 1);
   }
 
+  // The share of school days present in a row from last year, or null. Days missed in one class or one
+  // semester say nothing without the days they are out of.
+  function attendedLastYear(row, get, rateScale, wholeYear) {
+    const [absent, enrolled, rate] = ["daysAbsent", "daysEnrolled", "attendanceRate"].map((key) => number(get(row, key)));
+    const days = enrolled ?? (wholeYear ? termLength(true) : 0);
+    if (absent !== null && absent >= 0 && days > 0 && absent <= days) return 1 - absent / days;
+    return rate !== null && rate >= 0 && rate <= rateScale ? rate / rateScale : null;
+  }
+
+  // The grade level a student had in the newest of their earlier years. Summer school can already have
+  // the next one, so the level on most rows counts.
+  function levelBefore(s) {
+    return [...(past.get(s)?.levels ?? [])].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
+  }
+
   // Fills in what the rest of the files leave out. Somebody who is only in earlier years has left when
   // the files say who is here. Otherwise those with grades from the newest year are, except for seniors.
   function useEarlierYears() {
@@ -250,15 +263,18 @@ export function buildRoster(tables, given) {
     const were = [...past.values()].filter((p) => p.year === newest).length;
     const known = here.listed.size > 0 || here.any.size >= were / 2;
     // A GPA that changes from row to row is not the one from before this semester.
-    for (const [s, { gpas }] of past) if (gpas.size === 1) s.prior.gpa ??= [...gpas][0];
+    for (const [s, { gpas, attended }] of past) {
+      if (gpas.size === 1) s.prior.gpa ??= [...gpas][0];
+      const known = attended.filter((share) => share !== null);
+      if (known.length) s.prior.attendanceRate ??= Number((known.reduce((a, b) => a + b) / known.length).toFixed(4));
+    }
     usePast(new Map([...past].map(([s, { grades }]) => [s, grades])), settings);
     let [left, moved] = [0, 0];
     for (const [id, s] of students) {
-      const { year, levels = [] } = past.get(s) ?? {};
-      // Summer school can already have the next one, so the level on most rows counts.
-      const level = [...levels].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
-      const graduated = level === 12 && year === now - 1;
-      if (!here.any.has(s) && (known || year !== newest || graduated)) {
+      const { year } = past.get(s) ?? {};
+      const level = levelBefore(s);
+      const elsewhere = (level === 12 || level < 8) && year === now - 1; // not in high school now
+      if (!here.any.has(s) && (known || year !== newest || elsewhere)) {
         students.delete(id);
         left++;
       } else if (s.gradeLevel === null && level && level < 12 && year === now - 1) {
@@ -266,7 +282,7 @@ export function buildRoster(tables, given) {
         moved++;
       }
     }
-    if (left) issues.push(`${left} ${left === 1 ? "student" : "students"} ${known ? "only in grades from earlier school years" : `who had no grades in ${to}, or were in grade 12 then,`} ${left === 1 ? "is" : "are"} not on the list.`);
+    if (left) issues.push(`${left} ${left === 1 ? "student" : "students"} ${known ? "only in grades from earlier school years" : `who had no grades in ${to}, or were ${[...past.keys()].some((s) => levelBefore(s) < 8) ? "below grade 8 or " : ""}in grade 12 then,`} ${left === 1 ? "is" : "are"} not on the list.`);
     if (moved) issues.push(`Grade levels are the ones from ${to}, plus one.`);
   }
 
@@ -397,6 +413,8 @@ export function buildRoster(tables, given) {
   for (const s of list) s.name ||= `Student ${s.studentId}`;
   blankUngraded(list, issues);
   blankNoGpa(list, issues);
+  // Somebody who repeats 9th grade has grades from high school.
+  if (newToHighSchool(settings)) for (const s of list) if (s.gradeLevel === 9 && !(levelBefore(s) > 8) && (s.prior.gpa !== null || s.prior.courses.length)) s.prior.fromMiddleSchool = true;
   // With nothing from this semester yet, it has only just begun, whatever the date suggests.
   const schoolDays = has.grades || has.attendance ? daysIntoTerm(list, settings, issues) : settings.schoolDays || 1;
   leaveOutUngraded(list, { ...settings, schoolDays }, tables.some((t) => t.periods), issues);

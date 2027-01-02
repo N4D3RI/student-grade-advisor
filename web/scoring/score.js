@@ -26,10 +26,10 @@ export function validateRuleset(ruleset) {
     if (!Number.isFinite(ruleset.settings?.[key])) fail(`settings.${key} must be a number`);
   }
   const { urgency: u } = ruleset.settings;
-  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "gradeLevel", "lastAbsence", "lastAbsenceMax", "failedEarlier", "failedEarlierMax", "usualClasses", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "floor", "spread", "sure", "doubt"]) {
+  for (const key of ["settle", "history", "sameClass", "failedClass", "failedClassMax", "gradeLevel", "middleSchool", "lastAbsence", "lastAbsenceMax", "failedEarlier", "failedEarlierMax", "usualClasses", "noMarkPower", "hardClass", "hardClassSteady", "absence", "absenceFrom", "absenceMax", "absenceDays", "floor", "spread", "sure", "doubt"]) {
     if (!Number.isFinite(u?.[key])) fail(`settings.urgency.${key} must be a number`);
   }
-  for (const key of ["settle", "hardClassSteady", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
+  for (const key of ["settle", "hardClassSteady", "absenceDays", "floor"]) if (u[key] <= 0) fail(`settings.urgency.${key} must be above 0`);
   if (ruleset.settings.fullPeriodDays <= 0) fail("settings.fullPeriodDays must be above 0");
   for (const key of ["sure", "doubt"]) if (u[key] <= 0 || u[key] >= 1) fail(`settings.urgency.${key} must be between 0 and 1`);
   const { share, maxNeeded } = ruleset.settings.oneClass ?? {};
@@ -85,12 +85,14 @@ function applyRule(rule, facts, grade, day) {
 /**
  * Points to add to what a student's GPA and last marks say about this semester. Among
  * students with the same grades behind them, those in higher grade levels fail less often.
- * Those who missed more of last year, or had failed classes before last semester, fail more
- * often. Whatever is not known changes nothing.
+ * Those who missed more of last year, had failed classes before last semester, or bring
+ * grades from middle school, fail more often. Last year's absences count for less with every
+ * school day whose attendance is known this year. Whatever is not known changes nothing.
  */
-function correctionOf({ gradeLevel, absent, failedEarlier }, u) {
+function correctionOf({ gradeLevel, absent, failedEarlier, middleSchool }, daysKnown, u) {
   const missed = Math.max(0, Math.min(absent ?? 0, u.lastAbsenceMax) - u.absenceFrom);
-  return u.gradeLevel * ((gradeLevel ?? 10.5) - 10.5) - u.lastAbsence * missed
+  return u.gradeLevel * ((gradeLevel ?? 10.5) - 10.5) - (middleSchool ? u.middleSchool : 0)
+    - u.lastAbsence * missed * (u.absenceDays / (daysKnown + u.absenceDays))
     - u.failedEarlier * Math.min(failedEarlier ?? 0, u.failedEarlierMax);
 }
 
@@ -102,9 +104,10 @@ function correctionOf({ gradeLevel, absent, failedEarlier }, u) {
  * average of their other marks, last year's GPA or last semester's marks, and
  * the classes they failed last semester. correctionOf() corrects the part from
  * before this semester. For a class they also had last semester, its own mark
- * then counts for half. Absences take a little off, gradually. All of this fades
- * as the term runs out. What is left is compared with how far marks still tend
- * to move, which gives a chance of failing.
+ * then counts for half. Absences this semester lower the usual level, more so the
+ * more school days they rest on. What they already did to a mark is in the mark.
+ * All of this fades as the term runs out. What is left is compared with how far
+ * marks still tend to move, which gives a chance of failing.
  *
  * A class with no mark yet is taken to stand at the usual level. There, last
  * year's GPA and last semester's marks count for half each, since the class
@@ -128,27 +131,27 @@ function outlook({ classes: listed, remaining, facts, history, daysKnown }, u) {
   const before = mean([history.gpa, history.last].filter((level) => level !== null));
   if (average === null && before === null) return null;
   const failed = Math.min(Math.max(facts.prior_failed_classes.min, 0), u.failedClassMax);
-  const more = correctionOf(history, u);
+  const more = correctionOf(history, daysKnown, u);
   const usualFrom = (past) => {
     const level = past === null ? average : past + more;
     return (average === null ? level : average + u.history * (level - average)) - u.failedClass * failed;
   };
   const [usual, withoutMark] = [usualFrom(history.gpa ?? history.last), usualFrom(before)];
-  const rate = Math.max(facts.absence_rate.min, 0);
   // One day missed in the first week is a high rate, but says little yet.
-  const sure = daysKnown === null ? 1 : daysKnown / (daysKnown + u.absenceDays);
+  const missed = Math.max(0, Math.min(facts.absence_rate.min, u.absenceMax) - u.absenceFrom);
+  const strain = u.absence * missed * (daysKnown / (daysKnown + u.absenceDays));
   const noMark = classes.filter(({ margin }) => margin === null).length;
   const share = noMark === 0 ? 1 : noMark ** u.noMarkPower / noMark;
   const harder = (past) => (past === null ? 0
     : u.hardClass * Math.max(0, Math.log((past.failed + u.hardClassSteady) / (past.expected + u.hardClassSteady))));
-  const strain = Math.sqrt(remaining) * u.absence * sure * Math.max(0, rate - u.absenceFrom);
   return classes.map(({ margin, check, last, past, gone }) => {
     const pull = (1 - gone) / (1 + gone / u.settle);
-    const usualHere = last !== null ? usual + u.sameClass * (last - usual) : margin === null ? withoutMark - harder(past) : usual;
+    const level = last !== null ? usual + u.sameClass * (last - usual) : margin === null ? withoutMark - harder(past) : usual;
+    const usualHere = level - strain;
     return {
       weight: margin === null ? pull * share : 1,
       most: check ? u.doubt : u.sure, // the chance of failing never goes above this
-      end: (margin === null ? usualHere : margin + pull * (usualHere - margin)) - strain, // points above passing
+      end: margin === null ? usualHere : margin + pull * (usualHere - margin), // points above passing
       move: u.floor + u.spread * (1 - gone),
     };
   });

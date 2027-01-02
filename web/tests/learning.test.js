@@ -21,7 +21,7 @@ const semester = (date, seed) => pastSemester([setOf(early(date, seed))], read(s
 const [spring, fall] = [semester("2026-04-14", 777), semester("2026-11-10")];
 
 test("learning: semesters are told apart by date, and a second test of one replaces the first", () => {
-  assert.deepEqual(["2026-08-01", "2026-12-31", "2027-01-25", "2027-01-26", "2027-07-31"].map((d) => semesterOf(d)), ["Fall 2026", "Fall 2026", "Fall 2026", "Spring 2027", "Spring 2027"]);
+  assert.deepEqual(["2026-07-10", "2026-12-31", "2027-01-25", "2027-01-26", "2027-07-09"].map((d) => semesterOf(d)), ["Fall 2026", "Fall 2026", "Fall 2026", "Spring 2027", "Spring 2027"]);
   const both = withSemester(withSemester([], fall), spring);
   assert.deepEqual(both.map((s) => s.name), ["Spring 2026", "Fall 2026"]);
   const again = semester("2026-10-01");
