@@ -1,7 +1,7 @@
 // The pages: start, check the columns, this week, all students, one student, results.
 // Text from files only ever enters the page as text, never as HTML.
 
-import { BEYOND, absenceText, checkText, gpaText, markText, missingText, neededToPass, nextStep, reasonText, unknownNewcomers } from "./advice.js";
+import { BEYOND, absenceText, checkText, gpaText, listed, markText, missingText, missingWorkLine, missingWorkText, neededToPass, nextStep, reasonText, unknownNewcomers } from "./advice.js";
 import { backtest, backtestText, settled, verdict } from "./backtest.js";
 import { CHANGES, allChanges, isFailing } from "./changes.js";
 import { EARLIER, FIELDS, failCodesIn, gradesWholeYear, hasData, hasSemesters, mappingProblems, needsSchoolDays, onlyThisYear, readTable, readTables, usePeriods } from "./columns.js";
@@ -10,6 +10,7 @@ import { codesIn, guessStart, isDaily, newestDate, schoolDaysIn } from "./days.j
 import { addFinals, finalsOf, helpedIn, lookBack, termsIn } from "./ended.js";
 import { LANGUAGES, familyMessage } from "./family.js";
 import { canTeach, expectedToFail, isUsed, learnFrom, pastSemester, semestersIn, setOf, suits, withSemester } from "./learning.js";
+import { listsAssignments, missingRows, tellsMissing } from "./missing.js";
 import { contextOf, guessRestart, mayHaveStartedOver, periodOver, restartSince, restartsOf, usualTermDays, withRestart } from "./periods.js";
 import { WEEKS_ASIDE, byAttendance, inOrder, weekStart, weeklyPlan } from "./plan.js";
 import * as log from "./records.js";
@@ -70,7 +71,6 @@ const select = (props, options, value) =>
   h("select", props, options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(value) }, text)));
 const button = (text, onclick, className = "") => h("button", { type: "button", onclick, className }, text);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const listed = (names) => [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
 
 function today(daysAgo = 0) {
   const d = new Date();
@@ -493,6 +493,9 @@ function testedPage() {
 const EACH = -2;
 const OF_EACH = ["grade", "period", ...EARLIER, "lastGrade"];
 const OF_DAYS = ["absenceDate", "absenceCode", "classPeriod"];
+// In a list of assignments, what it can have, and what only such a list has.
+const OF_LISTS = ["studentId", "name", "course", "grade", "assignment"];
+const OF_WORK = ["dueDate", "workStatus", "workScore"];
 
 // Boxes to tick. `items` are { value, label, hint, checked }, and `use` gets the values that are ticked.
 function choices(title, items, use) {
@@ -561,7 +564,7 @@ function checkPage() {
     const isFinal = finals?.includes(table);
     const slots = isFinal ? [] : EARLIER.slice(0, settings.wholeYear ? 3 : 2);
     const spare = (key) => EARLIER.includes(key) && table.mapping[key] < 0 && !slots.includes(key);
-    const usable = fields.filter((f) => !(table.wide && OF_EACH.includes(f.key)) && !(table.mapping.grade >= 0 && OF_DAYS.includes(f.key)) && !spare(f.key));
+    const usable = fields.filter((f) => !(table.wide && OF_EACH.includes(f.key)) && !(table.mapping.grade >= 0 && OF_DAYS.includes(f.key)) && !spare(f.key) && (listsAssignments(table) ? [...OF_LISTS, ...OF_WORK].includes(f.key) : !OF_WORK.includes(f.key)));
     const averaged = h("p", { className: "small soft" }, `This file has no grade for the whole ${spanOf(settings)}, so the average of its grading periods is used.`);
     updates.push(() => (averaged.hidden = !(table.mapping.earlierGrade >= 0 || table.periods?.earlier.length)));
     const older = h("p", { className: "small soft" });
@@ -577,8 +580,10 @@ function checkPage() {
     });
     const listOnly = h("p", { className: "small soft" });
     updates.push(() => {
-      listOnly.hidden = isFinal || hasData(table) || !tables.some(hasData);
-      listOnly.textContent = `This file has no grades or attendance, so it only says who is a student now${table.mapping.course >= 0 ? " and which classes they take" : ""}.`;
+      listOnly.hidden = isFinal || (hasData(table) ? !listsAssignments(table) : !tables.some(hasData));
+      listOnly.textContent = listsAssignments(table) ? `${missingRows(table).length} of ${plural(rows.length, "row")} are read as work that was not handed in. It does not change the list. A student's page shows it, and so does the message for the family.`
+        : tellsMissing(table) ? "The missing assignments do not change the list. A student's page shows them, and so does the message for the family."
+        : `This file has no grades or attendance, so it only says who is a student now${table.mapping.course >= 0 ? " and which classes they take" : ""}.`;
     });
     const found = usable.filter(shown);
     const rest = usable.filter((f) => !shown(f));
@@ -944,6 +949,7 @@ function studentRow({ student, index, result, seenOn }, { changeOnly = false } =
         {},
         seenOn && h("span", { className: "seen" }, `Seen ${niceDate(seenOn)}`),
         !changeOnly && why.map((w) => h("span", {}, w)),
+        !changeOnly && student.missingWork && h("span", { className: "small" }, `Not handed in: ${missingWorkText(student.missingWork)}`),
         change && (changeOnly ? change.notes.map((n) => h("span", {}, n)) : h("span", { className: "small" }, h("strong", {}, `${CHANGES[change.kind]}: `), change.notes.join(". "))),
         !changeOnly && !seenOn && last && h("span", { className: "small soft" }, `${log.HELP_KINDS[last.kind]}, ${niceDate(last.startedOn)}`),
       ),
@@ -1211,7 +1217,7 @@ function studentPage(index) {
     changed("Added.", index);
   };
 
-  const step = nextStep(result, state.roster.has, spanOf(settings));
+  const step = nextStep(result, state.roster.has, spanOf(settings), Boolean(student.missingWork));
   const letterIn = (code) => familyMessage({ student, result, recordsDate: settings.recordsDate, span: spanOf(settings), language: code });
   const letter = letterIn("en");
   const message = h("textarea", { rows: 14, value: letter ?? "", "aria-label": "Message for the family" });
@@ -1267,6 +1273,8 @@ function studentPage(index) {
     missing && h("p", { className: "soft" }, `No usable ${missing} in these records.`),
     checkText(result) && h("p", {}, checkText(result)),
     ...result.checkMarks.map((course) => h("div", { className: "row" }, result.checkMarks.length > 1 && h("span", {}, course.name), checkButtons(student, course))),
+    student.missingWork && h("h2", {}, "Work not handed in"),
+    student.missingWork && h("ul", {}, student.missingWork.map((w) => h("li", {}, missingWorkLine(w)))),
     change && h("h2", {}, `${CHANGES[change.kind]} since ${niceDate(change.since)}`),
     change && h("ul", {}, change.notes.map((n) => h("li", {}, n))),
     needed.length > 0 && h("h2", {}, "What it takes to pass"),
