@@ -8,6 +8,7 @@ import { markMargin, semesterMark } from "../scoring/facts.js";
 import { RULESET } from "../scoring/rules.js";
 import { isFailing } from "./changes.js";
 import { contextOf, marksIn, usualTermDays } from "./periods.js";
+import { spanOf } from "./schoolyear.js";
 
 const LISTS = [0.1, 0.2]; // list lengths to look at, as shares of all students
 const SMALLEST_GROUP = 10; // smaller groups are left out, because totals about a few can point to one
@@ -76,6 +77,13 @@ export function settled(finals) {
 
 // The final grades of each student who has any.
 export const finalMarks = (finals) => new Map(finals.students.map((s) => [s.studentId, s.courses.map((c) => c.mark).filter((mark) => mark !== null)]).filter(([, marks]) => marks.length));
+
+// Whether the grades from partway through are the final ones themselves. Any list made from them looks right.
+export function isFinalAlready({ students }, finals) {
+  const ended = new Map(finals.students.map((s) => [s.studentId, new Map(s.courses.map((c) => [c.name, c.mark]))]));
+  const pairs = students.flatMap((s) => s.courses.map((c) => [c.mark, ended.get(s.studentId)?.get(c.name) ?? null])).filter((pair) => !pair.includes(null));
+  return pairs.length >= 20 && pairs.filter(([a, b]) => a === b).length >= 0.98 * pairs.length;
+}
 
 // `scored` is what scoring made of the roster from partway through, and `finals` is a roster of final grades.
 export function backtest({ students, settings }, scored, finals) {
@@ -154,14 +162,14 @@ const whole = (share) => `${Math.round(share * 100)}%`;
 
 // `learned` is what came of learning from an earlier semester, and `helped` how many students the
 // counselor helped, if either is known.
-export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark, wholeYear }, has, { learned = null, helped = 0 } = {}) {
+export function backtestText(result, { recordsDate, schoolDays, termDays, passingMark, wholeYear, trimester }, has, { learned = null, helped = 0 } = {}) {
   const r = result;
-  const span = wholeYear ? "school year" : "semester";
+  const span = spanOf({ wholeYear, trimester });
   const points = (x) => Math.round(x * 1000) / 10;
   const most = `the most Fs ${r.early ? `last ${span} ` : ""}first`;
   const lines = [
     `Check-in scoring on a past ${span}`,
-    `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school ${schoolDays === 1 ? "day" : "days"} into a term of ${termDays ?? usualTermDays(wholeYear) ?? RULESET.settings.termDays}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
+    `Scoring version ${r.version}. Records from ${recordsDate}${schoolDays ? `, about ${schoolDays} school ${schoolDays === 1 ? "day" : "days"} into a term of ${termDays ?? usualTermDays({ wholeYear, trimester }) ?? RULESET.settings.termDays}` : ""}. Lowest passing grade ${passingMark}%. ${has.attendance ? "With" : "Without"} attendance.`,
     `Students: ${r.students}. Failed at least one class: ${r.failed}. Of those, no warning sign in these records: ${r.noSign}.${helped ? ` Got help during the ${span}: ${helped}.` : ""}`,
     ...r.lists.map((l) => `First ${l.length} students by chance of failing: ${Math.round(l.list)} failed a class. With ${most}: ${Math.round(l.simple)}.`),
   ];

@@ -36,7 +36,7 @@ export const withRestart = (dates, date) => (date ? [...dates.filter((d) => d < 
 export function guessRestart({ part, parts }, settings) {
   const passed = settings.recordsDate && (settings.schoolDays || guessSchoolDays(settings));
   if (!(part > 1) || !passed) return null;
-  const each = termLength(settings.wholeYear) / parts;
+  const each = termLength(settings) / parts;
   const days = Math.round(Math.max(LEAST, Math.min(each, passed - each * (part - 1))));
   let time = noon(settings.recordsDate);
   while (weekdaysAfter(isoDay(time - day), settings.recordsDate) < days) time -= day;
@@ -47,17 +47,17 @@ export function guessRestart({ part, parts }, settings) {
 // one is not work that still has to be entered. By date, when the file does not show it.
 export function periodOver({ part, parts, ended }, settings) {
   const passed = settings.recordsDate && (settings.schoolDays || guessSchoolDays(settings));
-  return part > 0 && (ended || passed >= (termLength(settings.wholeYear) / parts) * part);
+  return part > 0 && (ended || passed >= (termLength(settings) / parts) * part);
 }
 
 // How long the term is when nobody said when it ends. null leaves it to scoring, which takes a semester.
-export const usualTermDays = (wholeYear) => (wholeYear ? 2 * RULESET.settings.termDays : null);
+export const usualTermDays = ({ wholeYear, trimester }) => (wholeYear ? 2 * RULESET.settings.termDays : trimester ? (2 / 3) * RULESET.settings.termDays : null);
 
 // What scoring has to know about the records as a whole.
 export const contextOf = (settings) => ({
   recordsDate: settings.recordsDate,
   schoolDaysElapsed: settings.schoolDays,
-  termDays: settings.termDays ?? usualTermDays(settings.wholeYear),
+  termDays: settings.termDays ?? usualTermDays(settings),
   periodDays: periodDays(settings),
   periodOver: settings.periodOver === true,
   passingPercent: settings.passingMark,

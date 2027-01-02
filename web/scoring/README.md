@@ -44,6 +44,7 @@ by a few days costs next to nothing, and assuming half costs 2 to 4 points in
 the first weeks. `termDays` is the length of the semester, 90 if `null`. Where a
 final grade covers the whole year, everything here about a semester goes for the
 year: `termDays` is about 180, and `earlier` has every quarter that is over.
+For a trimester `termDays` is about 60.
 `periodDays` counts school days since marks last started over, `null` if they
 cover the whole semester. `periodOver: true` says the marks are the final ones of
 a grading period that is over, and no longer work in progress. `listLength` is how

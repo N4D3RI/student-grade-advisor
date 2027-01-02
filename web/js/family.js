@@ -25,7 +25,7 @@ const WORDS = {
     locale: "es-US",
     student: "su estudiante",
     opening: (name, date) => `Hola:\n\nLe escribo sobre ${name}. Esto es lo que muestran nuestros registros hasta el ${date}.`,
-    days: (span) => `Días de clases perdidos este ${span === "semester" ? "semestre" : "año escolar"}`,
+    days: (span) => `Días de clases perdidos este ${{ semester: "semestre", trimester: "trimestre" }[span] ?? "año escolar"}`,
     of: (missed, days) => `${missed} de ${days}`,
     failing: "Materias que no está aprobando en este momento",
     close: "Materias que está cerca de no aprobar",

@@ -2,8 +2,8 @@
 // grades are the newest, which are from earlier in the semester, and which are from the one before.
 // Also reads school years, and counts school days between dates.
 //
-// Some schools give one final grade for the whole school year. There, `wholeYear` is true and the year
-// takes the place of the semester everywhere.
+// Some schools give one final grade for the whole school year, or one for each trimester. There, `wholeYear`
+// is true, or `trimester` is 1, 2 or 3, and that takes the place of the semester everywhere.
 
 import { plain } from "./cells.js";
 
@@ -19,6 +19,9 @@ const KINDS = [
   ["final", /^(final|fin|fnl|fg|fa)$/],
 ];
 const TOTALS = ["year", "final"];
+
+// What a final grade covers.
+export const spanOf = (settings) => (settings?.wholeYear ? "school year" : settings?.trimester ? "trimester" : "semester");
 const isPart = ({ kind, n }) => Boolean(n) && kind !== "exam" && !TOTALS.includes(kind);
 
 // { kind, n }, or null when the text does not name a grading period.
@@ -79,10 +82,10 @@ export function namesWholeYear(found) {
 // the `parts` of the semester, or 0 for all of it. `ended` says that the file has grades from after
 // them, so their grading period is over. The file has grades for that many `terms`, up to the `newest`.
 // For a whole year, `past` says that their grading period is over by the date.
-export function planPeriods(found, { date = "", over = false, final = false, now: chosen, wholeYear = false, stored = false, begun } = {}) {
-  const { terms, parts, trimesters, placed, totals } = placesOf(found);
+export function planPeriods(found, { date = "", over = false, final = false, now: chosen, wholeYear = false, trimester = null, stored = false, begun } = {}) {
+  const { terms, parts, trimesters, placed, totals } = placesOf(found, spanOf({ wholeYear, trimester }), over || final ? null : trimester);
   const when = { date, over: over && !final, chosen, ended: over || final, stored, begun };
-  const plan = wholeYear ? planYear(placed, totals[0], terms, parts, when) : planTerm(placed, totals, terms, parts, { ...when, trimesters });
+  const plan = wholeYear ? planYear(placed, totals[0], terms, parts, when) : planTerm(placed, totals, terms, parts, { ...when, trimesters, trimester });
   if (!final) return plan;
   // Without a final grade, it is the average of the grading periods.
   const own = chosen ?? plan.final;
@@ -90,13 +93,20 @@ export function planPeriods(found, { date = "", over = false, final = false, now
 }
 
 // Where the periods in a file fall: `term` is the semester or trimester, `part` the place in it, or 0
-// for a grade that covers all of it. `totals` are the grades for the whole year.
-export function placesOf(found) {
+// for a grade that covers all of it. `totals` are the grades for the whole year. `span` is what a final
+// grade covers, when somebody has said so, and `now` the trimester it is.
+export function placesOf(found, span = null, now = null) {
   const most = (...kinds) => Math.max(0, ...found.filter((p) => kinds.includes(p.kind)).map((p) => p.n));
-  // T1 to T3 are trimesters. With a T4 or a semester beside them they are quarters.
-  const trimesters = most("trimester") > 0 || (most("term") > 0 && most("term") < 4 && !most("semester"));
-  const [terms, parts] = [trimesters ? 3 : 2, most("six weeks") > 0 || most("quarter") > 4 ? 6 : 4];
-  const wholeTerm = trimesters ? ["trimester", "term"] : ["semester"];
+  // T1 to T3 are trimesters. With a T4 or a semester beside them they are quarters, and so they are where
+  // a final grade covers a semester. Where it covers a trimester, each can have two marking periods.
+  const thirds = most("term") > 0 && most("term") < 4 && !most("semester");
+  const marking = most("quarter", "six weeks");
+  const trimesters = most("trimester") > 0 || (thirds && span !== "semester") || (span === "trimester" && !most("semester", "term"));
+  const [terms, parts] = [trimesters ? 3 : 2, trimesters || most("six weeks") > 0 || most("quarter") > 4 ? 6 : 4];
+  // Three marking periods are the trimesters themselves, unless there are grades for a later one already.
+  const ahead = now !== null && found.some((p) => p.filled && p.n > now);
+  const themselves = marking <= 3 && !ahead && !thirds && !most("trimester");
+  const wholeTerm = trimesters ? ["trimester", "term", ...(themselves ? ["quarter", "six weeks"] : [])] : ["semester"];
   const placed = found.filter(isPart).map((p) => (wholeTerm.includes(p.kind) ? { ...p, term: p.n, part: 0 } : { ...p, term: Math.ceil((p.n * terms) / parts), part: ((p.n - 1) % (parts / terms)) + 1 }));
   const totals = found.filter((p) => TOTALS.includes(p.kind) && p.filled).sort((a, b) => b.filled - a.filled);
   return { terms, parts, trimesters, placed, totals };
@@ -106,15 +116,15 @@ const fullestOf = (pieces) => Math.max(0, ...pieces.map((p) => p.filled));
 
 // Of the grading periods that the semester or year is made up of, those that had ended by the date, or
 // were within about two weeks of it.
-const endedBy = (pieces, date, wholeYear, parts, begun) => {
-  const days = date ? guessSchoolDays({ recordsDate: date, wholeYear, begun }) : null;
-  return pieces.filter((p) => p.part <= ((days ?? 0) / termLength(wholeYear)) * parts + 0.25);
+const endedBy = (pieces, date, parts, span) => {
+  const days = date ? guessSchoolDays({ recordsDate: date, ...span }) : null;
+  return pieces.filter((p) => p.part <= ((days ?? 0) / termLength(span)) * parts + 0.25);
 };
 
-function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, stored, begun, trimesters }) {
+function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, stored, begun, trimesters, trimester }) {
   const day = date.slice(5);
-  const open = betweenSemesters(date);
-  const byDate = trimesters || !day || (open && begun === undefined && day <= EARLY) ? null : day >= NEW_YEAR || (open && begun === false) ? 1 : 2;
+  const open = !trimesters && betweenSemesters(date);
+  const byDate = trimesters ? trimester : !day || (open && begun === undefined && day <= EARLY) ? null : day >= NEW_YEAR || (open && begun === false) ? 1 : 2;
   const withGrades = new Set(placed.filter((p) => p.filled).map((p) => p.term));
   const newest = Math.max(0, ...withGrades);
   const picked = placed.find((p) => p.key === chosen);
@@ -129,13 +139,13 @@ function planTerm(placed, totals, terms, parts, { date, over, chosen, ended, sto
   const listed = over && stored ? [...placed.filter((p) => p.term === term), ...totals].map((p) => p.key) : [];
   const nothingYet = (before) => ({ now: null, earlier: [], last: endOf(inTerm(before)), final: null, part: 0, ended: false, listed, ...counts });
   // Once the fall is over, a file with nothing newer has last semester's grades.
-  if (chosen === "" || (byDate === 2 && (begun || !open) && term === 1 && !picked && !ended)) return nothingYet(over ? term - 1 : newest || 1);
+  if (chosen === "" || (byDate > term && (begun || !open) && !picked && !ended)) return nothingYet(over ? term - 1 : trimesters && trimester ? Math.min(newest, trimester - 1) : newest || 1);
   let { total, pieces } = inTerm(term);
   const fullest = fullestOf(pieces);
   // A grade for the year says little about one semester.
   const final = (total?.filled ? total : totals.find((p) => p.kind === "final" || !fullest))?.key ?? null;
   if (over && stored && !picked) {
-    pieces = endedBy(pieces, date, false, parts / terms, begun);
+    pieces = endedBy(pieces, date, parts / terms, trimesters ? { trimester } : { begun });
     if (!fullestOf(pieces)) return nothingYet(term - 1);
     total = undefined;
   } else if (over && fullest) {
@@ -176,11 +186,11 @@ function planYear(placed, year, terms, parts, { date, over, chosen, stored }) {
   const none = { now: null, earlier: [], last: null, final: year?.key ?? null, part: 0, parts: terms * each, ended: false, past: false, listed, terms: 1 };
   if (chosen === "") return none;
   if (over && stored && !placed.some((p) => p.key === chosen)) {
-    pieces = endedBy(pieces, date, true, terms * each);
+    pieces = endedBy(pieces, date, terms * each, WHOLE_YEAR);
     if (!fullestOf(pieces)) return none;
   } else if (over) {
     // What was over by that date. Halfway without one.
-    const share = date ? guessSchoolDays({ recordsDate: date, wholeYear: true }) / termLength(true) : 0.5;
+    const share = date ? guessSchoolDays({ recordsDate: date, ...WHOLE_YEAR }) / termLength(WHOLE_YEAR) : 0.5;
     pieces = pieces.filter((p) => p.part <= Math.max(1, Math.min(terms * each - 1, Math.floor(share * terms * each + 0.1))));
   }
   const fullest = fullestOf(pieces);
@@ -197,7 +207,7 @@ function planYear(placed, year, terms, parts, { date, over, chosen, stored }) {
     earlier: part ? known.map((p) => p.key) : [],
     part,
     ended: part > 0 && all.some((p) => p.part > part && p.key !== now.key && p.filled > 0),
-    past: part > 0 && Boolean(date) && guessSchoolDays({ recordsDate: date, wholeYear: true }) >= (termLength(true) / (terms * each)) * part,
+    past: part > 0 && Boolean(date) && guessSchoolDays({ recordsDate: date, ...WHOLE_YEAR }) >= (termLength(WHOLE_YEAR) / (terms * each)) * part,
   };
 }
 
@@ -205,9 +215,10 @@ function planYear(placed, year, terms, parts, { date, over, chosen, stored }) {
 // ones, in Arizona, in the middle of July.
 export const NEW_YEAR = "07-10";
 
-// Whether what is known about 9th graders from before is from middle school. It is until December, and all
-// year where a grade covers the whole year. Later in the fall their grades count for nearly everything.
-export const newToHighSchool = ({ recordsDate, wholeYear }) => wholeYear === true || (Boolean(recordsDate) && recordsDate.slice(5) >= NEW_YEAR && recordsDate.slice(5) < "12-01");
+// Whether what is known about 9th graders from before is from middle school. It is until December, in the
+// first trimester, and all year where a grade covers the whole year. Later in the fall their grades count
+// for nearly everything.
+export const newToHighSchool = ({ recordsDate, wholeYear, trimester }) => wholeYear === true || (trimester ? trimester === 1 : Boolean(recordsDate) && recordsDate.slice(5) >= NEW_YEAR && recordsDate.slice(5) < "12-01");
 
 // The spring begins in the first days of January at some schools and in early February at others. In
 // between, the date alone does not say which semester it is. `begun` does: false, or about when the
@@ -219,16 +230,45 @@ export const guessSpring = (date) => `${date.slice(0, 4)}-${mostlyFall(date) ? "
 // What was known on one date about the spring holds on the other dates in it.
 export const sameSpring = (begun, date) => (begun && begun.slice(0, 4) === date.slice(0, 4) && date.slice(5) < NEW_YEAR ? begun : undefined);
 
-// The semester a date falls in, such as "Fall 2026", or the school year, such as "2026-27".
-export function semesterOf(date, wholeYear = false, begun = !mostlyFall(date)) {
-  const [year, day] = [Number(date.slice(0, 4)), date.slice(5)];
-  const first = day >= NEW_YEAR ? year : year - 1;
-  if (wholeYear) return `${first}-${String(first + 1).slice(2)}`;
+const yearOf = (date) => Number(date.slice(0, 4)) - (date.slice(5) < NEW_YEAR ? 1 : 0);
+
+// Most trimesters begin around these days. At some schools the second and the third do up to three weeks
+// before or after them, so the date alone does not say which one it is between `from` and `to`.
+const TRIMESTERS = [
+  { begins: "08-25" },
+  { begins: "11-24", from: "11-01", to: "12-13" },
+  { begins: "03-04", from: "02-10", to: "03-24" },
+];
+export const trimesterBegins = (trimester, date) => `${yearOf(date) + (trimester === 3 ? 1 : 0)}-${TRIMESTERS[trimester - 1].begins}`;
+const trimesterBy = (day) => (day >= NEW_YEAR ? (day < TRIMESTERS[1].begins ? 1 : 2) : day < TRIMESTERS[2].begins ? 2 : 3);
+const mayBegin = (day) => TRIMESTERS.findIndex((t) => day >= t.from && day <= t.to) + 1;
+// The last trimester that can have begun by a date.
+export const latestTrimester = (date) => mayBegin(date.slice(5)) || trimesterBy(date.slice(5));
+
+// Which trimester a date is in. `newest` is the last one with grades in the files, and `before` has the
+// settings of the last records in the work file. `sure` is false when only the counselor may know.
+export function guessTrimester(date, { newest = 0, before = null } = {}) {
+  if (!date) return { trimester: newest || 1, sure: true };
+  const [byDate, next] = [trimesterBy, mayBegin].map((of) => of(date.slice(5)));
+  if (!next || newest >= next) return { trimester: Math.max(byDate, newest), sure: true };
+  const known = before?.trimester && yearOf(before.recordsDate) === yearOf(date) ? before : {};
+  if (known.trimester >= next) return { trimester: known.trimester, sure: true };
+  if (known.termEnds) return { trimester: date > known.termEnds ? next : next - 1, sure: true };
+  return { trimester: byDate, sure: false };
+}
+
+// The semester a date falls in, such as "Fall 2026", the trimester, such as "Trimester 2, 2026-27", or the
+// school year, such as "2026-27".
+export function semesterOf(date, { wholeYear = false, trimester = null, begun = !mostlyFall(date) } = {}) {
+  const [year, day, first] = [Number(date.slice(0, 4)), date.slice(5), yearOf(date)];
+  const schoolYear = `${first}-${String(first + 1).slice(2)}`;
+  if (wholeYear || trimester) return wholeYear ? schoolYear : `Trimester ${trimester}, ${schoolYear}`;
   return day >= NEW_YEAR || (betweenSemesters(date) && !begun) ? `Fall ${first}` : `Spring ${year}`;
 }
 
 // About how many school days a final grade covers, going by the dates alone.
-export const termLength = (wholeYear) => (wholeYear ? 176 : 88);
+export const termLength = ({ wholeYear, trimester }) => (wholeYear ? 176 : trimester ? 59 : 88);
+export const WHOLE_YEAR = { wholeYear: true };
 
 const dayBefore = (date) => new Date(Date.parse(`${date}T12:00Z`) - 864e5).toISOString().slice(0, 10);
 
@@ -248,13 +288,14 @@ export function weekdaysAfter(from, to) {
 // How many school days of the semester have passed, going by the dates alone. A US semester has
 // about 88 and most start in late August or late January. Null in January, when one ends and
 // the next begins, unless the first or last day is known or whether the next has `begun`.
-export function guessSchoolDays({ recordsDate, termStarts, termEnds, wholeYear = false, begun }) {
+export function guessSchoolDays({ recordsDate, termStarts, termEnds, wholeYear = false, trimester = null, begun }) {
   if (termStarts && termStarts <= recordsDate) return Math.max(1, weekdaysAfter(dayBefore(termStarts), recordsDate));
   const left = termEnds && termEnds >= recordsDate ? weekdaysAfter(recordsDate, termEnds) : null;
   const [year, date] = [recordsDate.slice(0, 4), recordsDate.slice(5)];
-  const length = termLength(wholeYear);
+  const length = termLength({ wholeYear, trimester });
   let passed = null;
-  if (left !== null && left <= 90) passed = length - left;
+  if (left !== null && left <= Math.min(90, length + 2)) passed = length - left;
+  else if (trimester && !wholeYear) passed = weekdaysAfter(trimesterBegins(trimester, recordsDate), recordsDate);
   else if (date >= NEW_YEAR) passed = Math.min(88, weekdaysAfter(`${year}-08-25`, recordsDate));
   // A fall that runs into January started in September.
   else if (begun === false && betweenSemesters(recordsDate)) passed = Math.min(88, weekdaysAfter(`${year - 1}-09-05`, recordsDate));
