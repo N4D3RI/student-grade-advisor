@@ -224,7 +224,8 @@ export function addOutcome(records, { studentId, term, termEnds, result, courses
   records.push({ ...stamp("outcome"), supersedes, term, periodEnd: termEnds || null, studentId, target: prediction?.target ?? null, result, coursesFailed, coursesTaken, ...(courses && { courses }), source });
 }
 
-export function toWorkFile({ roster, records, sample, perWeek, learned = null }) {
+// `lock` is the password's key, null for a counselor who wants no password, or undefined while nobody was asked.
+export function toWorkFile({ roster, records, sample, perWeek, learned = null, lock }) {
   // Each set of rules is written once, and predictions give its position in the list.
   const rules = [];
   const position = new Map();
@@ -237,7 +238,7 @@ export function toWorkFile({ roster, records, sample, perWeek, learned = null })
     return position.get(set);
   };
   const lean = records.map((r) => (r.type === "prediction" ? { ...r, rules: place(r.rules) } : r));
-  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), sample, perWeek, learned, roster, rules, records: lean });
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, savedAt: now(), ...(lock === null && { withoutPassword: true }), sample, perWeek, learned, roster, rules, records: lean });
 }
 
 export function fromWorkFile(text) {
@@ -258,7 +259,8 @@ export function fromWorkFile(text) {
     r.rules = data.rules?.[r.rules];
     if (!r.rules) throw new FileProblem("This saved work file is damaged and could not be opened.");
   }
-  return { roster: data.roster, records: data.records, sample: data.sample === true, perWeek: validPerWeek(data.perWeek) ? data.perWeek : PER_WEEK, learned };
+  const work = { roster: data.roster, records: data.records, sample: data.sample === true, perWeek: validPerWeek(data.perWeek) ? data.perWeek : PER_WEEK, learned };
+  return data.withoutPassword === true ? { ...work, lock: null } : work;
 }
 
 const text = (...values) => values.every((v) => typeof v === "string");

@@ -47,7 +47,8 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 
 * Files are read in the browser. A content security policy in `index.html` stops the page from contacting any server, including its own, once it has loaded.
 * Nothing is stored in the browser. Work is kept only if the counselor saves a work file.
-* The work file is **not encrypted** and holds names, grades and notes. Treat it like the export it came from.
+* The first save asks for a password. With one, the work file is encrypted in the browser: AES-256-GCM, with a key made from the password by PBKDF2-SHA-256 in 600,000 rounds, as [OWASP advises](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Nobody can reset the password. The page keeps only the key, in memory, until the work is closed.
+* Without a password anyone who has the work file can read the names, grades and notes in it. Treat it like the export it came from. Browsers offer encryption over https and on the computer itself, but not over plain http, so there the file is saved without one.
 * Whoever hosts the site can change its code, so a school should host its own copy or trust the host.
 
 ## How it fits together
@@ -64,6 +65,7 @@ Excel workbooks (`.xlsx`) and CSV or tab-separated exports, with grades and atte
 | `js/periods.js` | Notice when grades started over, and find what each class stood at before |
 | `js/plan.js` | Fit the scoring order to the number of students a counselor can see in a week |
 | `js/changes.js` | Compare with earlier records: newly failing, slipping, improving |
+| `js/lock.js` | The password for the work file |
 | `js/results.js` | F grades and absences before and after help |
 | `js/backtest.js` | How the list would have done on a semester that is over |
 | `js/ended.js` | Record final grades at the end of a semester, and look back at how things stood halfway |
@@ -133,6 +135,8 @@ What is learned are three numbers about the school (see [Learning from past seme
 ## The work file
 
 JSON with `format`, `formatVersion`, `perWeek`, `learned`, `roster`, `rules` and `records`. `learned` holds what was learned from past semesters and how it did on the newest one, or `null`. `rules` holds each set of scoring rules once, and a prediction gives its position there. Version 1 files, which repeated the rules in every prediction, still open. Records are only ever added, and a correction names the record it replaces in `supersedes`. The one exception is `shownOn`, filled in when a student is first listed on the page for the week or opened.
+
+With a password, this JSON is packed with gzip and encrypted into the `data` of a small JSON file with the `format` `student-grade-advisor-locked`, next to the `rounds`, `salt` and `iv` needed to open it. `withoutPassword` in a plain file says that the counselor chose none, so the page does not ask again.
 
 `roster.settings.wholeYear` says that a final grade covers the whole school year. Everything here about a semester then goes for the year, and predictions carry `wholeYear` too. `trimester` is 1, 2 or 3 where a final grade covers a trimester, in predictions as well, and `null` once it is known that the school has none. `begun` is about when the spring began, or `false` for records from January that are still about the fall. `restarts` lists the days grades started over this term, and `restartsKnown` says whether the counselor confirmed them. In a prediction, `periodDays` counts the school days since the last one, `periodOver` says the grades were the final ones of a grading period, and a class's `earlier` holds its grades from before.
 
