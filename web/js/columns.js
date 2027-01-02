@@ -4,7 +4,7 @@ import { FAILED, cell, isCode, isGrade, isLetter, isPercent, largest, levelIn, p
 import { FileProblem, parseCsv } from "./csv.js";
 import { dateReader } from "./days.js";
 import { tellsMissing } from "./missing.js";
-import { namesWholeYear, newToHighSchool, periodOf, placesOf, planPeriods, schoolYearIn } from "./schoolyear.js";
+import { latestTrimester, namesWholeYear, newToHighSchool, periodOf, placesOf, planPeriods, schoolYearIn, spanOf } from "./schoolyear.js";
 import { classColumns, hasClassColumns, useClassColumns } from "./wide.js";
 
 // Better than nothing for telling one class from another.
@@ -207,7 +207,7 @@ const periodsIn = (table) => (table.mapping.period >= 0 ? periodRows(table) : pe
 // date of the records, `now` the year this one began in, and `from` and `to` name the first and the last
 // earlier year, and `middleSchool` says that the file is a middle school's. usePeriods() adds `ended`,
 // for a file whose grades from this year don't count either.
-function otherYears(table, { date = "", over = false, final = false, wholeYear = false }) {
+function otherYears(table, { date = "", over = false, final = false, wholeYear = false, trimester = null }) {
   const { headers, rows, mapping: m } = table;
   const said = new Map();
   const reader = (i) => {
@@ -224,7 +224,7 @@ function otherYears(table, { date = "", over = false, final = false, wholeYear =
   const day = date.slice(5);
   const begun = date ? Number(date.slice(0, 4)) - (day < "07-01" ? 1 : 0) : null;
   // High schools get files about their new 9th graders. When nobody in one is past 8th grade, it is from last year.
-  const middleSchool = !said.size && !over && !final && newToHighSchool({ recordsDate: date, wholeYear }) && allInMiddleSchool(table);
+  const middleSchool = !said.size && !over && !final && newToHighSchool({ recordsDate: date, wholeYear, trimester }) && allInMiddleSchool(table);
   if (middleSchool) for (const row of rows) said.set(row, { text: "", begins: begun - 1 });
   // A year alone is the one a school year begins or ends in, depending on the system. When the newest
   // is the one this school year began in, it is either this one or the last. The last has grades of its
@@ -236,9 +236,9 @@ function otherYears(table, { date = "", over = false, final = false, wholeYear =
   const finished = () => {
     if (over || final || (day > "03-31" && day < "07-01")) return false;
     const last = rows.filter((r) => said.get(r)?.year === newest);
-    const { placed, totals } = placesOf(periodsIn({ ...table, rows: last }));
+    const { placed, totals, trimesters } = placesOf(periodsIn({ ...table, rows: last }));
     const graded = placed.filter((p) => p.filled);
-    if (graded.length) return graded.some((p) => p.term > 1);
+    if (graded.length) return graded.some((p) => p.term > (trimesters ? latestTrimester(date) : 1));
     if (new Set(alone).size > 1) return last.filter((r) => isGrade(cell(r, m.grade))).length >= last.length / 2;
     return totals.length > 0 && day >= "07-01" && day < "10-01";
   };
@@ -304,7 +304,14 @@ export function failCodesIn(table, chosen = {}) {
 }
 
 // Whether a file has the grades of more than one semester, so that more than one can be tested.
-export const hasSemesters = (table) => table.past?.rows.size > 0 || planPeriods(periodsIn(thisYear(table))).terms > 1;
+export const hasSemesters = (table) => table.past?.rows.size > 0 || new Set(gradedTerms(table).placed.map((p) => p.term)).size > 1;
+
+function gradedTerms(table) {
+  const { placed, trimesters } = placesOf(periodsIn(thisYear(table)));
+  // A few grades can be entered early or by mistake.
+  const fullest = Math.max(0, ...placed.map((p) => p.filled));
+  return { placed: placed.filter((p) => p.filled > fullest / 50), trimesters };
+}
 
 // Whether a final grade covers the whole year, going by the files. null when they leave that open.
 export function gradesWholeYear(tables) {
@@ -312,8 +319,20 @@ export function gradesWholeYear(tables) {
   return said.includes(true) || (said.includes(null) ? null : false);
 }
 
+// Whether a final grade covers a trimester. null when T1 to T3 could also be the first three of four terms.
+export function gradesTrimesters(tables) {
+  const found = tables.map(periodsIn).filter((p) => placesOf(p).trimesters);
+  return found.length > 0 && (found.flat().some((p) => p.kind === "trimester") || null);
+}
+
+// The newest trimester of this school year that the files have grades for, or 0.
+export const newestTrimester = (tables, date) => Math.max(0, ...tables.flatMap((t) => {
+  const { placed, trimesters } = gradedTerms({ ...t, past: otherYears(t, { date }) });
+  return trimesters ? placed.map((p) => p.term) : [];
+}));
+
 // Works out which grades are the newest, and where the ones from before are. `when` has the date of
-// the records, `wholeYear` for a school with one final grade for the year, `over` for a semester that
+// the records, `wholeYear` or `trimester` for a school without semesters, `over` for a semester that
 // has ended, and `final` for the file with its final grades.
 // `now` is the column or the period the counselor chose for the newest grades.
 export function usePeriods(table, when = {}) {
@@ -380,10 +399,10 @@ export function useOfRow(table) {
 
 // In a schedule, whether the class in a row meets in the semester of the date. It does when nothing says
 // which part of the year it is for.
-export function meetsIn(table, { recordsDate, wholeYear }) {
-  const { placed, trimesters } = placesOf(table.mapping.period >= 0 ? periodRows(table) : []);
-  const now = recordsDate.slice(5) > "01-25" && recordsDate.slice(5) < "07-01" ? 2 : 1;
-  const terms = new Map(wholeYear || trimesters ? [] : placed.map((p) => [p.key, p.term]));
+export function meetsIn(table, { recordsDate, wholeYear, trimester }) {
+  const { placed, trimesters } = placesOf(table.mapping.period >= 0 ? periodRows(table) : [], spanOf({ wholeYear, trimester }));
+  const now = trimesters ? trimester : recordsDate.slice(5) > "01-25" && recordsDate.slice(5) < "07-01" ? 2 : 1;
+  const terms = new Map(wholeYear || !now ? [] : placed.map((p) => [p.key, p.term]));
   const periodIn = terms.size ? periodReader(table) : () => null;
   return (row) => {
     const period = periodIn(row);

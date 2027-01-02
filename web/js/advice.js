@@ -27,7 +27,7 @@ const WORDING = {
   low_start: (v, span, outOf100) => `${v.fromMiddleSchool ? "In middle school" : `Before this ${span}`}: ${gpaText(v.gpa, outOf100)} GPA${v.attendanceRate === undefined ? "" : ` and ${Math.round(v.attendanceRate * 1000) / 10}% attendance`}`,
 };
 
-// `span` is what a final grade covers, a semester or a school year.
+// `span` is what a final grade covers, a semester, a trimester or a school year.
 export const reasonText = (reason, span = "semester", gpaOutOf100 = false) =>
   Object.hasOwn(WORDING, reason.code) ? WORDING[reason.code](reason.values, span, gpaOutOf100) : "Another warning sign in these records";
 

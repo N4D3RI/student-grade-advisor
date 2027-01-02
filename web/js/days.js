@@ -2,7 +2,7 @@
 // Counts the school days that each student missed this semester.
 
 import { cell } from "./cells.js";
-import { NEW_YEAR, guessSchoolDays } from "./schoolyear.js";
+import { NEW_YEAR, guessSchoolDays, trimesterBegins } from "./schoolyear.js";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const iso = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y < 100 ? 2000 + Number(y) : y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null);
@@ -59,15 +59,16 @@ export function newestDate(tables, today) {
   return dates.reduce((newest, d) => (newest === null || d > newest ? d : newest), null);
 }
 
-// When the semester or school year probably began: the first date in the files since mid-July, or
-// January 20 for a spring semester in a file that starts before it.
-export function guessStart(tables, { recordsDate, wholeYear = false }) {
+// When the semester, trimester or school year probably began: the first date in the files since mid-July, or
+// the usual day for a later semester or trimester in a file that starts before it.
+export function guessStart(tables, { recordsDate, wholeYear = false, trimester = null }) {
   if (!recordsDate) return "";
   const [year, day] = [Number(recordsDate.slice(0, 4)), recordsDate.slice(5)];
-  const spring = !wholeYear && day > "01-25" && day < NEW_YEAR;
-  const from = spring ? `${year}-01-01` : `${day < NEW_YEAR ? year - 1 : year}-${NEW_YEAR}`;
+  const spring = !wholeYear && !trimester && day > "01-25" && day < NEW_YEAR;
+  const usual = spring ? `${year}-01-20` : !wholeYear && trimester > 1 ? trimesterBegins(trimester, recordsDate) : null;
+  const from = spring ? `${year}-01-01` : (usual ?? `${day < NEW_YEAR ? year - 1 : year}-${NEW_YEAR}`);
   const dates = new Set(tables.filter(isDaily).flatMap(datesIn).filter((d) => d !== null && d <= recordsDate));
-  if (spring && [...dates].some((d) => d < from)) return `${year}-01-20`;
+  if (usual && [...dates].some((d) => d < from)) return usual;
   return [...dates].filter((d) => d >= from).sort()[0] ?? "";
 }
 

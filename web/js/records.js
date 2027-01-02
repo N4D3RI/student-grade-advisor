@@ -159,14 +159,14 @@ export function addCheck(records, { studentId, term, course, mark, verdict }) {
 // One prediction for every student, including those with no signs and those with too little
 // data. Without them, nobody could later count the students the tool missed.
 export function addPredictions(records, roster, scored) {
-  const { term, termEnds, recordsDate, schoolDays, passingMark, periodOver, wholeYear } = roster.settings;
+  const { term, termEnds, recordsDate, schoolDays, passingMark, periodOver, wholeYear, trimester } = roster.settings;
   const period = periodDays(roster.settings);
   const byId = new Map(records.filter((r) => r.type === "prediction").map((r) => [r.id, r]));
   const { scorer, target, rules, listLength } = scored;
 
   roster.students.forEach((student, i) => {
     const { level, order, flagged, keptPlace, score, reach, beyond, risk, attendance, reasons, missing, checkMarks } = scored.results[i];
-    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), ...(periodOver && { periodOver }), ...(wholeYear && { wholeYear }), passingPercent: passingMark };
+    const inputs = { ...forScoring(student), schoolDaysElapsed: schoolDays, ...(period !== null && { periodDays: period }), ...(periodOver && { periodOver }), ...(wholeYear && { wholeYear }), ...(trimester && { trimester }), passingPercent: passingMark };
     const same = (r) => JSON.stringify([r.term, r.inputs, r.rules]) === JSON.stringify([term, inputs, rules]);
 
     // The id is built from its contents, so opening the same file again adds nothing.
@@ -265,6 +265,7 @@ const text = (...values) => values.every((v) => typeof v === "string");
 const number = (...values) => values.every(Number.isFinite);
 const numberOrNull = (...values) => values.every((v) => v === null || Number.isFinite(v));
 const yesOrNo = (value) => value === undefined || typeof value === "boolean";
+const validTrimester = (value) => [undefined, null, 1, 2, 3].includes(value);
 const validMark = (mark) => text(mark) || numberOrNull(mark);
 const validCourse = (c) => text(c?.name) && validMark(c.mark) && (c.earlier === undefined || (Array.isArray(c.earlier) && c.earlier.every(validMark)));
 const validFacts = (s) =>
@@ -273,7 +274,7 @@ const validFacts = (s) =>
 const validMissing = (w) => text(w?.course) && number(w.count) && Array.isArray(w.newest) && w.newest.every((n) => text(n?.name, n.due ?? ""));
 
 // What learnFrom() in learning.js returned.
-function validLearned({ version, wholeYear, from, higher, sharper, together, tested: t, used }) {
+function validLearned({ version, wholeYear, trimester, from, higher, sharper, together, tested: t, used }) {
   return (
     text(version, t?.name) &&
     Array.isArray(from) &&
@@ -281,6 +282,7 @@ function validLearned({ version, wholeYear, from, higher, sharper, together, tes
     number(higher, sharper, together, t.students, t.failed, t.gain, t.error) &&
     [t.before, t.after].every((x) => number(x?.expected, x?.named, x?.right) && numberOrNull(x.f1)) &&
     yesOrNo(wholeYear) &&
+    validTrimester(trimester) &&
     typeof used === "boolean" &&
     typeof t.better === "boolean"
   );
@@ -293,6 +295,7 @@ function validRoster(r) {
     [s.absentCodes, s.failCodes].every((codes) => Object.values(codes ?? {}).every((v) => typeof v === "boolean")) &&
     Number.isFinite(s.passingMark) &&
     yesOrNo(s.wholeYear) &&
+    validTrimester(s.trimester) &&
     yesOrNo(s.gpaOutOf100) &&
     (s.begun === false || text(s.begun ?? "")) &&
     numberOrNull(s.schoolDays, s.termDays ?? null) &&
@@ -314,5 +317,5 @@ function validRecord(r) {
   if (r.type === "outcome") return Object.hasOwn(RESULTS, r.result) && numberOrNull(r.coursesFailed, r.coursesTaken) && (r.courses === undefined || (Array.isArray(r.courses) && r.courses.every(validCourse)));
   if (r.type === "review") return Object.hasOwn(VERDICTS, r.verdict);
   if (r.type === "check") return validCourse({ name: r.course, mark: r.mark }) && Object.hasOwn(CHECKS, r.verdict);
-  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && numberOrNull(r.inputs.schoolDaysElapsed, r.inputs.periodDays ?? null);
+  return r.type === "prediction" && text(r.recordsDate, r.scorer?.id, r.scorer?.version, r.output?.level) && validFacts(r.inputs) && Number.isFinite(r.inputs.passingPercent) && validTrimester(r.inputs.trimester) && numberOrNull(r.inputs.schoolDaysElapsed, r.inputs.periodDays ?? null);
 }

@@ -126,13 +126,12 @@ test("between the semesters, what the counselor says decides which grades are la
     assert.deepEqual([false, guessSpring(date)].map((begun) => grades(date, begun, ["S1", "Q3"])), [thisOne, [1, 1]], date);
   }
   assert.deepEqual(grades("2027-02-11", false, ["Q1", "Q2"]), lastOne, "over everywhere");
-  assert.deepEqual(grades("2027-01-12", "2027-01-03", ["T1", "T2"]), [1, 1], "a second trimester is always in it");
 
-  const on = (begun, ...dates) => dates.map((date) => [semesterOf(date, false, begun), guessSchoolDays({ recordsDate: date, begun })]);
+  const on = (begun, ...dates) => dates.map((date) => [semesterOf(date, { begun }), guessSchoolDays({ recordsDate: date, begun })]);
   assert.deepEqual(on(undefined, "2027-01-12", "2027-02-04"), [["Fall 2026", null], ["Spring 2027", 11]]);
   assert.deepEqual(on(false, "2027-01-12", "2027-02-04", "2027-02-11"), [["Fall 2026", 85], ["Fall 2026", 88], ["Spring 2027", 16]]);
   assert.deepEqual(on("2027-01-03", "2027-01-12", "2027-02-04", "2027-03-01"), [["Spring 2027", 7], ["Spring 2027", 24], ["Spring 2027", 41]]);
-  assert.equal(semesterOf("2027-01-12", true, "2027-01-03"), "2026-27");
+  assert.equal(semesterOf("2027-01-12", { wholeYear: true, begun: "2027-01-03" }), "2026-27");
   // It is asked once, and again only while the answer was "not yet".
   assert.deepEqual(["2027-01-19", "2027-05-01", "2027-08-15", "2028-01-12"].map((date) => sameSpring("2027-01-03", date)), ["2027-01-03", "2027-01-03", undefined, undefined]);
   assert.equal(sameSpring(false, "2027-01-19"), undefined);

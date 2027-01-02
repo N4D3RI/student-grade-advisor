@@ -49,10 +49,10 @@ export function termsIn(records) {
 export const helpedIn = (records, term) => new Set(inTerm(records, "help", term).filter((r) => r.kind !== "none" && ["started", "completed"].includes(r.status)).map((r) => r.studentId));
 
 // Each student's records from nearest the middle of a term, when there was enough to go on and still
-// time to help. Returns a list of { students, context, wholeYear }, one for each set of records used.
+// time to help. Returns a list of { students, context, wholeYear, trimester }, one for each set of records used.
 export function aroundMiddle(records, term) {
-  const contextOf = ({ recordsDate, outcomeDue, inputs: { schoolDaysElapsed, periodDays = null, periodOver = false, wholeYear, passingPercent } }) => ({
-    recordsDate, schoolDaysElapsed, termDays: outcomeDue && schoolDaysElapsed ? schoolDaysElapsed + weekdaysAfter(recordsDate, outcomeDue) : usualTermDays(wholeYear), periodDays, periodOver, passingPercent,
+  const contextOf = ({ recordsDate, outcomeDue, inputs: { schoolDaysElapsed, periodDays = null, periodOver = false, wholeYear, trimester, passingPercent } }) => ({
+    recordsDate, schoolDaysElapsed, termDays: outcomeDue && schoolDaysElapsed ? schoolDaysElapsed + weekdaysAfter(recordsDate, outcomeDue) : usualTermDays({ wholeYear, trimester }), periodDays, periodOver, passingPercent,
   });
   const sets = new Map();
   const nearest = new Map();
@@ -66,7 +66,7 @@ export function aroundMiddle(records, term) {
     const kept = nearest.get(r.studentId);
     if (!kept || sets.get(key).off <= sets.get(kept.key).off) nearest.set(r.studentId, { key, inputs: r.inputs });
   }
-  return [...Map.groupBy(nearest.values(), (n) => n.key)].map(([key, list]) => ({ students: list.map((n) => n.inputs), context: sets.get(key).context, wholeYear: list[0].inputs.wholeYear === true }));
+  return [...Map.groupBy(nearest.values(), (n) => n.key)].map(([key, list]) => ({ students: list.map((n) => n.inputs), context: sets.get(key).context, wholeYear: list[0].inputs.wholeYear === true, trimester: list[0].inputs.trimester ?? null }));
 }
 
 // How the list did in a term of the work file that is over, in the form the test page shows.
@@ -74,9 +74,9 @@ export function lookBack(records, term) {
   const parts = aroundMiddle(records, term);
   const students = parts.flatMap((p) => p.students);
   const results = parts.flatMap(({ students: some, context }) => scoreAll(some, { ...context, listLength: null }, RULESET).results);
-  const { context, wholeYear } = parts.reduce((a, b) => (b.students.length > a.students.length ? b : a));
+  const { context, wholeYear, trimester } = parts.reduce((a, b) => (b.students.length > a.students.length ? b : a));
   const { recordsDate, schoolDaysElapsed, termDays, passingPercent } = context;
-  const settings = { recordsDate, schoolDays: schoolDaysElapsed, termDays, passingMark: passingPercent, wholeYear };
+  const settings = { recordsDate, schoolDays: schoolDaysElapsed, termDays, passingMark: passingPercent, wholeYear, trimester };
   const helped = helpedIn(records, term);
   return {
     result: backtest({ students, settings }, { scorer: { version: RULESET.version }, results }, finalsOf(records, term)),

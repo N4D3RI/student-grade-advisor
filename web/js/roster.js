@@ -10,7 +10,7 @@ import { countDays, isDaily, schoolDaysIn } from "./days.js";
 import { byClass, listsAssignments, missingIn, tellsMissing } from "./missing.js";
 import { usePast } from "./past.js";
 import { periodDays } from "./periods.js";
-import { guessSchoolDays, newToHighSchool, termLength, weekdaysAfter } from "./schoolyear.js";
+import { WHOLE_YEAR, guessSchoolDays, newToHighSchool, spanOf, termLength, weekdaysAfter } from "./schoolyear.js";
 
 const LETTERS = /^([A-D][+-]?|[EF])$/;
 
@@ -245,7 +245,7 @@ export function buildRoster(tables, given) {
   // semester say nothing without the days they are out of.
   function attendedLastYear(row, get, rateScale, wholeYear) {
     const [absent, enrolled, rate] = ["daysAbsent", "daysEnrolled", "attendanceRate"].map((key) => number(get(row, key)));
-    const days = enrolled ?? (wholeYear ? termLength(true) : 0);
+    const days = enrolled ?? (wholeYear ? termLength(WHOLE_YEAR) : 0);
     if (absent !== null && absent >= 0 && days > 0 && absent <= days) return 1 - absent / days;
     return rate !== null && rate >= 0 && rate <= rateScale ? rate / rateScale : null;
   }
@@ -371,7 +371,7 @@ export function buildRoster(tables, given) {
     const text = get(row, "lastAttendance");
     if (NO_GRADE.has(text.toUpperCase())) return;
     const value = number(text);
-    const rate = value === null ? null : unit === "days" ? 1 - value / termLength(true) : unit === "share" ? value : value / 100;
+    const rate = value === null ? null : unit === "days" ? 1 - value / termLength(WHOLE_YEAR) : unit === "share" ? value : value / 100;
     if (rate === null || rate < 0 || rate > 1) report(row, `attendance last year "${text}" could not be read.`);
     else s.prior.attendanceRate ??= Number(rate.toFixed(4));
   }
@@ -449,7 +449,7 @@ function daysIntoTerm(students, settings, issues) {
   if (settings.schoolDays) return settings.schoolDays;
   if (!longest || guess === null || longest <= guess + 35) return longest || guess;
   // In spring, many exports count days since August. The shares missed are used as they are.
-  issues.push(`Attendance covers ${longest} school days, more than this ${settings.wholeYear ? "school year" : "semester"} so far. The list assumes about ${guess} days of it have passed. If that is wrong, enter the last day of the term.`);
+  issues.push(`Attendance covers ${longest} school days, more than this ${spanOf(settings)} so far. The list assumes about ${guess} days of it have passed. If that is wrong, enter the last day of the term.`);
   return guess;
 }
 

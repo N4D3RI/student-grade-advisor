@@ -10,12 +10,12 @@ import { isFailing } from "./changes.js";
 import { aroundMiddle, finalsOf, termsIn } from "./ended.js";
 import { contextOf } from "./periods.js";
 import { forScoring } from "./roster.js";
-import { semesterOf } from "./schoolyear.js";
+import { semesterOf, spanOf } from "./schoolyear.js";
 
 const FEWEST = 10; // students who failed, and who did not, before a semester can teach anything
 
 // Students as scoring sees them, with what it has to know about the records they are from.
-export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings), wholeYear: settings.wholeYear === true, begun: settings.begun });
+export const setOf = ({ students, settings }) => ({ students: students.map(forScoring), context: contextOf(settings), wholeYear: settings.wholeYear === true, trimester: settings.trimester ?? null, begun: settings.begun });
 
 // A semester that is over, from records partway through it (one or more sets) and the final grades. It
 // keeps no names, IDs or grades, only where each class seemed to be heading and whether the student
@@ -29,8 +29,8 @@ export function pastSemester(sets, finals) {
       return classes && marks ? [{ classes, failed: marks.some((mark) => isFailing(mark, context.passingPercent)) }] : [];
     });
   });
-  const { context: { recordsDate }, wholeYear, begun } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a));
-  return { name: semesterOf(recordsDate, wholeYear, begun), recordsDate, wholeYear, cases };
+  const { context: { recordsDate }, wholeYear, trimester, begun } = sets.reduce((a, b) => (b.students.length > a.students.length ? b : a));
+  return { name: semesterOf(recordsDate, { wholeYear, trimester, begun }), recordsDate, wholeYear, trimester, cases };
 }
 
 // The semesters in the work file with final grades. Students who were helped count like the others, so
@@ -52,20 +52,20 @@ export const withSemester = (semesters, semester) => [...semesters.filter((s) =>
 
 // Learns from all semesters but the newest and tries that out on the newest. With only one, it tries
 // out what was learned before, unless that came from the same semester. It is used only when it did
-// better. What holds for semesters need not hold for school years, so the two never mix. Returns null
-// when there is nothing to try out.
+// better. What holds for semesters need not hold for trimesters or school years, so they never mix.
+// Returns null when there is nothing to try out.
 export function learnFrom(semesters, before = null) {
   const newest = semesters.findLast(canTeach);
-  const older = semesters.filter((s) => s !== newest && canTeach(s) && s.wholeYear === newest.wholeYear);
+  const older = semesters.filter((s) => s !== newest && canTeach(s) && spanOf(s) === spanOf(newest));
   const known = newest && suits(before, newest) && ![...before.from, before.tested.name].includes(newest.name) ? before : null;
   if (!older.length && !known) return null;
   const { higher, sharper, together } = older.length ? learn(older.flatMap((s) => s.cases)) : known;
   const tested = tryOut(newest.cases, { higher, sharper, together });
-  return { version: RULESET.version, wholeYear: newest.wholeYear, from: older.length ? older.map((s) => s.name) : known.from, higher, sharper, together, tested: { name: newest.name, ...tested }, used: tested.better };
+  return { version: RULESET.version, wholeYear: newest.wholeYear, trimester: newest.trimester ?? null, from: older.length ? older.map((s) => s.name) : known.from, higher, sharper, together, tested: { name: newest.name, ...tested }, used: tested.better };
 }
 
 // Whether something learned is about these scoring rules, and about grades that cover as much time.
-export const suits = (learned, { wholeYear = false }) => learned?.version === RULESET.version && (learned.wholeYear ?? false) === wholeYear;
+export const suits = (learned, settings) => learned?.version === RULESET.version && spanOf(learned) === spanOf(settings);
 
 export const isUsed = (learned, settings) => learned?.used === true && suits(learned, settings);
 

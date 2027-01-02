@@ -230,7 +230,6 @@ test("grading periods: a column for each gives the newest, the earlier and last 
   assert.deepEqual(at(year, [70, 80, 60, 74, 90, 50, ""], { date: "2027-04-20" }), ["Q4", "Q3", "", "S1"]);
   assert.deepEqual(at(year, [70, 80, 60, 74, "", "", ""], { date: "2027-02-03" }), ["S2", "", "", "S1"], "no grades yet this semester");
   assert.deepEqual(at("6W1,6W2,6W3,Sem 1", [70, 80, 60, ""], { date: "2026-12-01" }), ["6W3", "6W1", "6W2", ""]);
-  assert.deepEqual(at("T1,T2,T3", [70, 80, ""], { date: "2027-01-20" }), ["T2", "", "", "T1"], "a trimester is a semester of its own");
   assert.deepEqual(at("Q1 Letter,Q1 Percent,Q2 Letter,Q2 Percent", ["C", 70, "B", 80], { date: "2026-11-20" }), ["Q2 Percent", "Q1 Percent", "", ""]);
   assert.deepEqual(at("Q1,Current Grade", [70, 80], { date: "2026-11-20" }), ["Current Grade", "", "", ""], "taken at its word");
   assert.deepEqual(at("Q1,Q2", [70, 80], { date: "2026-11-20", now: 2 }), ["Q1", "", "", ""], "the counselor chose Q1");
