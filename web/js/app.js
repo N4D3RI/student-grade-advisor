@@ -103,17 +103,42 @@ const tabs = (settings) => [["week", "This week"], ["list", "All students"], ["r
 
 let current = { page: "start" };
 
-function show(view, { push = true, scroll = 0, keepPlace = false } = {}) {
+// Where someone is on a page: the groups that are open and the control with the focus. It is put back when the page is
+// drawn again and on the way back from another page. Otherwise the keyboard would start at the top every time.
+// Kept here and not in the browser's history, because it can hold a name.
+const places = [];
+const controls = () => [...$("main").querySelectorAll("button, input, select, textarea, summary")];
+const wordsIn = (el) => el.textContent.replace(/\d+/g, "");
+
+function placeNow() {
+  const el = document.activeElement;
+  const at = controls().indexOf(el);
+  return { open: controls().filter((c) => c.tagName === "SUMMARY" && c.parentElement.open).map(wordsIn), at, ...(at >= 0 && { id: el.id, tag: el.tagName, words: wordsIn(el) }) };
+}
+
+// The same control, or the one now in its place. Returns whether it has the focus.
+function putBack({ open, at, id, tag, words }) {
+  const now = controls();
+  for (const c of now) if (c.tagName === "SUMMARY" && open.includes(wordsIn(c))) c.parentElement.open = true;
+  if (at < 0) return false;
+  const near = (list) => list.sort((a, b) => Math.abs(now.indexOf(a) - at) - Math.abs(now.indexOf(b) - at))[0];
+  const next = (id && $(id)) || near(now.filter((c) => c.tagName === tag && wordsIn(c) === words)) || near([...now]);
+  next?.focus({ preventScroll: true });
+  return document.activeElement === next;
+}
+
+function show(view, { push = true, scroll = 0, keepPlace = false, place = null } = {}) {
   if (push) {
-    history.replaceState({ view: current, scroll: scrollY }, "");
+    history.replaceState({ view: current, scroll: scrollY, place: places.push(placeNow()) - 1 }, "");
     history.pushState({ view }, "");
   }
   current = view;
-  if (keepPlace) scroll = scrollY;
+  if (keepPlace) [scroll, place] = [scrollY, placeNow()];
   $("main").replaceChildren(...PAGES[view.page](view).filter(Boolean));
   drawHeader();
+  const found = place && putBack(place);
   scrollTo(0, scroll);
-  if (keepPlace) return;
+  if (found || keepPlace) return;
   const title = $("main").querySelector("h1");
   title.tabIndex = -1;
   title.focus({ preventScroll: true });
@@ -126,7 +151,7 @@ addEventListener("popstate", (event) => {
   if (view.page === "student" && !state.roster?.students[view.index]) view = { page: "week" };
   if (view.page === "unlock" && !locked) view = { page: "week" };
   if (!["start", "check", "test", "tested", "unlock"].includes(view.page) && !state.roster) view = { page: "start" };
-  show(view, { push: false, scroll: event.state?.scroll ?? 0 });
+  show(view, { push: false, scroll: event.state?.scroll ?? 0, place: view === event.state?.view ? places[event.state.place] : null });
 });
 
 addEventListener("beforeunload", (event) => {
@@ -355,6 +380,7 @@ function close() {
     state = start();
     pending = null;
     show({ page: "start" });
+    places.length = 0;
   };
   if (!state.unsaved) return leave();
   $("actions").replaceChildren(h("span", {}, "Close without saving?"), button("Close", leave), button("Go back", drawHeader));
@@ -396,7 +422,7 @@ for (const type of ["dragover", "dragleave", "drop"]) {
 }
 
 function savePage() {
-  const typed = () => h("input", { type: "password", autocomplete: "new-password" });
+  const typed = () => h("input", { type: "password", autocomplete: "new-password", "aria-describedby": "password-rules" });
   const [password, again] = [typed(), typed()];
   const saveWith = (lock) => {
     state.lock = lock;
@@ -416,7 +442,7 @@ function savePage() {
     h("p", {}, "The file holds names, grades and your notes. With a password nobody else can read it, even if it is lost or sent to the wrong person."),
     form(go,
       h("div", { className: "fields" }, field("Password", password), field("The same password again", again)),
-      h("p", { className: "small soft" }, `At least ${SHORTEST} characters. A few words that do not belong together are easy to remember. Nobody can reset it, so keep it where you keep your other passwords.`),
+      h("p", { id: "password-rules", className: "small soft" }, `At least ${SHORTEST} characters. A few words that do not belong together are easy to remember. Nobody can reset it, so keep it where you keep your other passwords.`),
       h("div", { className: "row" }, main, button("Save without a password", () => saveWith(null))),
     ),
     state.lock && h("p", { className: "small soft" }, "Files you saved before still open with the old one."),
@@ -644,7 +670,7 @@ function checkPage() {
     const chooser = ({ key, label }) => {
       const hint = h("span", { className: "small soft" });
       const all = key === "course" ? [options[0], [EACH, "One column per class"], ...options.slice(1)] : options;
-      const control = select({ id: key === "course" ? id : "", onchange: (e) => chosen(key, Number(e.target.value)) }, all, table.mapping[key]);
+      const control = select({ ...(key === "course" && { id }), onchange: (e) => chosen(key, Number(e.target.value)) }, all, table.mapping[key]);
       updates.push(() => {
         const column = key === "course" && table.wide ? EACH : table.mapping[key];
         control.value = column;
@@ -798,9 +824,7 @@ function checkPage() {
   });
   // Draws the page again after an answer. A question at the top goes away with it, and the focus with that.
   const again = (id) => {
-    const keepPlace = document.activeElement?.id === id;
-    show({ page: "check" }, { push: false, keepPlace });
-    if (keepPlace) $(id).focus();
+    show({ page: "check" }, { push: false, keepPlace: document.activeElement?.id === id });
   };
   // Between two semesters or trimesters the date alone does not say which one the records are from.
   const useTerm = (answer, id) => {
@@ -1091,7 +1115,7 @@ function fileNotices() {
   const absent = !has.grades ? "class grades" : !has.attendance ? "attendance" : "";
   const early = !has.grades && (!has.attendance || students.some((s) => s.courses.length));
   return [
-    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on earlier grades and attendance, and it misses more students than it will later. In tests on US high school and college records it also placed Black, Hispanic and international students and those in bilingual programs too low, so go by what you and their teachers know as well. Open new grades every week at the start: on records from a university in the UK, gaps like these were half as large after the first tenth of the semester's work.`)),
+    early && h("div", { className: "notice" }, h("p", {}, `Nobody has a grade yet this ${spanOf(settings)}. Until then the list rests on earlier grades and attendance, and it misses more students than it will later. In tests on US high school records it placed students from Spanish-speaking families too low, and to a smaller degree Black students and students from low-income families. So go by what you and their teachers know as well. Open new grades every week at the start: on records from a university in the UK, gaps like these were half as large after the first tenth of the semester's work.`)),
     early && aboutNewcomers() && h("div", { className: "notice" }, h("p", {}, aboutNewcomers())),
     absent && !early && h("div", { className: "notice" }, h("p", {}, `These files have no ${absent}, so the list is based on half the picture. Open a file with ${absent} alongside this one for a better list.`)),
     issueList(issues),
@@ -1144,7 +1168,6 @@ function weekPage() {
       if (!log.validPerWeek(Number(e.target.value))) return e.target.reportValidity();
       state.perWeek = Number(e.target.value);
       show({ page: "week" }, { push: false, keepPlace: true });
-      $("per-week").focus();
     },
   });
 
@@ -1342,7 +1365,7 @@ function studentPage(index) {
   const letterIn = (code) => familyMessage({ student, result, recordsDate: settings.recordsDate, span: spanOf(settings), language: code });
   const letter = letterIn("en");
   const message = h("textarea", { rows: 14, value: letter ?? "", "aria-label": "Message for the family" });
-  const language = select({ onchange: () => (message.value = letterIn(language.value)) }, Object.entries(LANGUAGES));
+  const language = select({ onchange: () => Object.assign(message, { value: letterIn(language.value), lang: language.value }) }, Object.entries(LANGUAGES));
   const copyMessage = async () => {
     try {
       await navigator.clipboard.writeText(message.value);
