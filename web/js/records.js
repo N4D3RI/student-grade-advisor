@@ -270,6 +270,8 @@ const validCourse = (c) => text(c?.name) && validMark(c.mark) && (c.earlier === 
 const validFacts = (s) =>
   text(s?.studentId) && numberOrNull(s.gradeLevel, s.daysEnrolled, s.daysAbsent, s.attendanceRate) && Array.isArray(s.courses) && s.courses.every(validCourse);
 
+const validMissing = (w) => text(w?.course) && number(w.count) && Array.isArray(w.newest) && w.newest.every((n) => text(n?.name, n.due ?? ""));
+
 // What learnFrom() in learning.js returned.
 function validLearned({ version, wholeYear, from, higher, sharper, together, tested: t, used }) {
   return (
@@ -302,7 +304,7 @@ function validRoster(r) {
     text(...r.issues) &&
     Array.isArray(r.students) &&
     r.students.length > 0 &&
-    r.students.every((x) => text(x?.name) && validFacts(x))
+    r.students.every((x) => text(x?.name) && validFacts(x) && (x.missingWork === undefined || (Array.isArray(x.missingWork) && x.missingWork.every(validMissing))))
   );
 }
 

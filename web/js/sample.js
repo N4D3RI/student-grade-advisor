@@ -5,6 +5,7 @@ const LAST = ["Brooks", "Rivera", "Shah", "Ellis", "Novak", "Haddad", "Kim", "Co
 const COURSES = { 9: ["Algebra 1", "Biology", "English 9", "World History", "Spanish 1"], 10: ["Geometry", "Chemistry", "English 10", "World History", "Spanish 2"], 11: ["Algebra 2", "Physics", "English 11", "US History", "Art"], 12: ["Statistics", "Environmental Science", "English 12", "Government", "Economics"] };
 // Two low grades to check: one entered as zero by mistake, one real. By student and class number.
 const TO_CHECK = { "4,2": 0, "30,1": 12 };
+const WORK = ["Worksheet", "Homework", "Quiz", "Reading log", "Project part", "Practice test"];
 const DAYS = 74;
 export const DAYS_EARLIER = 15;
 
@@ -32,6 +33,7 @@ export function sampleFiles({ earlier = false, count = 60, seed = 20261 } = {}) 
   const past = (i, n) => ((i * 37 + n * 53) % 27) - 11;
   const grades = ["Student ID,Student Name,Grade Level,Course,Current Grade"];
   const attendance = ["Student ID,Student Name,Days Absent,Days Enrolled,Cumulative GPA"];
+  const missing = ["Student ID,Student Name,Course,Assignment"];
   for (let i = 0; i < count; i++) {
     const id = `S${1001 + i}`;
     const name = `${FIRST[i % FIRST.length]} ${LAST[(i * 5 + Math.floor(i / 12)) % LAST.length]}`;
@@ -45,6 +47,8 @@ export function sampleFiles({ earlier = false, count = 60, seed = 20261 } = {}) 
         // Most grades barely move. About one in nine moved enough to notice.
         const mark = earlier && (i * 5 + n * 3 + 4) % 9 === 0 ? Math.min(100, Math.max(30, now + past(i, n))) : earlier ? now : (TO_CHECK[[i, n]] ?? now);
         grades.push(`${id},${name},${level},${course},${mark}`);
+        // The lower the grade, the more was not handed in.
+        for (const work of WORK.slice(0, Math.max(0, Math.round((72 - mark) / 5)))) missing.push(`${id},${name},${course},${work} ${(i + n) % 6 + 2}`);
       });
     }
     const recent = Math.min(absent, i % 3 === 0 ? 0 : Math.round(absent * 0.2));
@@ -55,5 +59,6 @@ export function sampleFiles({ earlier = false, count = 60, seed = 20261 } = {}) 
   return [
     { name: `made-up-grades${end}`, text: grades.join("\n") + "\n" },
     { name: `made-up-attendance${end}`, text: attendance.join("\n") + "\n" },
+    ...(earlier ? [] : [{ name: "made-up-missing-assignments.csv", text: missing.join("\n") + "\n" }]),
   ];
 }

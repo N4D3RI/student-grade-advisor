@@ -11,6 +11,7 @@ export const gpaText = (gpa, outOf100 = false) =>
 // Where grades start over each quarter, the mark is the semester so far, and `periods` has its parts.
 const classText = ({ name, mark, periods }) => `${name} (${markText(mark)}${periods?.some((p) => p !== mark) ? `, from ${periods.map(markText).join(" and ")}` : ""})`;
 const list = (courses) => courses.map(classText).join(", ");
+export const listed = (names) => [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
 
 export function absenceText({ rate, daysAbsent, daysEnrolled }) {
   if (rate === null) return "No attendance in these records";
@@ -77,9 +78,17 @@ const TRIALS = {
   team: "In a trial at 11 high schools, 29% of ninth graders failed a class where their teachers met about each of them and kept in touch with families, and 41% elsewhere (American Institutes for Research, 2019).",
 };
 
+const dueText = (due) => new Date(`${due}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+// For example "4 in Algebra 1 and 1 in Art", and for one class "Algebra 1: 4, the newest are Quiz 2 and Essay".
+export const missingWorkText = (work) => listed(work.map((w) => `${w.count}${w.course ? ` in ${w.course}` : ""}`));
+export const missingWorkLine = ({ course, count, newest }) => {
+  const names = newest.map(({ name, due }) => `${name}${due ? ` (due ${dueText(due)})` : ""}`);
+  return `${course || "All classes"}: ${count === names.length ? listed(names) : `${count}${names.length ? `, the newest are ${listed(names)}` : ""}`}`;
+};
+
 // What to do next. Returns { text, why }, where `why` is the trial it rests on, if any. `span` is what a
-// final grade covers.
-export function nextStep(result, has = ALL, span = "semester") {
+// final grade covers, and `shown` says that the page shows which work is missing.
+export function nextStep(result, has = ALL, span = "semester", shown = false) {
   const codes = new Set(result.reasons.map((r) => r.code));
   // Two or three days missed are no reason to start with attendance when there are grades to talk about.
   const absentOften = result.reasons.some((r) => r.code === "missed_days" && r.strength === "strong");
@@ -90,10 +99,11 @@ export function nextStep(result, has = ALL, span = "semester") {
   if (codes.has("failing_courses")) {
     return absentOften
       ? step("Start with attendance. Ask the student what gets in the way of coming to school, and tell the family which days and classes were missed. Then pick one class to catch up in first.", "family")
-      : step("Ask the teachers which work is missing. Tell the student and the family this week, and agree on what to hand in first.", "family");
+      : step(`${shown ? "Go through the missing work with the student" : "Ask the teachers which work is missing"}. Tell ${shown ? "" : "the student and "}the family this week, and agree on what to hand in first.`, "family");
   }
   if (codes.has("close_to_failing") && !absentOften) {
-    return step("Ask the teacher what would move the grade up, and tell the student and the family before the next grades are posted.", "family");
+    return step(shown ? "Go through the missing work with the student, and agree on what to hand in first. Tell the family before the next grades are posted."
+      : "Ask the teacher what would move the grade up, and tell the student and the family before the next grades are posted.", "family");
   }
   if (codes.has("missed_days")) {
     return step("Ask the student what gets in the way of coming to school, and tell the family how many days were missed.", "absences");

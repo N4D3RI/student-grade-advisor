@@ -3,6 +3,7 @@
 import { FAILED, cell, isCode, isGrade, isLetter, isPercent, largest, levelIn, percents, plain } from "./cells.js";
 import { FileProblem, parseCsv } from "./csv.js";
 import { dateReader } from "./days.js";
+import { tellsMissing } from "./missing.js";
 import { namesWholeYear, newToHighSchool, periodOf, placesOf, planPeriods, schoolYearIn } from "./schoolyear.js";
 import { classColumns, hasClassColumns, useClassColumns } from "./wide.js";
 
@@ -36,6 +37,13 @@ export const FIELDS = [
   { key: "gpa", label: "GPA before this semester", names: ["cumulative unweighted gpa", "cumulative gpa", "cum gpa", "cumulative average", "cumulative avg", "cum average", "cum avg", "overall gpa", "prior gpa", "previous gpa", "last year gpa", "last year s gpa", "gpa last year", "unweighted gpa", "gpa"], like: /\bgpa\b/ },
   { key: "lastGrade", label: "Grade last semester", names: ["last semester grade", "grade last semester", "previous semester grade", "prior semester grade", "last semester s grade"] },
   { key: "failedClasses", label: "Classes failed last semester", names: ["classes failed last semester", "courses failed last semester", "classes failed", "courses failed", "failed classes", "failed courses", "prior failures"] },
+  // Work that was not handed in, as a list of assignments or a number for each class. matchWork() finds the
+  // three in the middle, because their names mean something else in other files.
+  { key: "assignment", label: "Missing assignment", names: ["assignment name", "missing assignment", "missing assignment name", "assignment title", "assignment", "assignment description"] },
+  { key: "dueDate", label: "Due date", names: [] },
+  { key: "workStatus", label: "Missing, late or excused", names: [] },
+  { key: "workScore", label: "Score on the assignment", names: [] },
+  { key: "missingCount", label: "Number of missing assignments", names: ["missing assignments", "number of missing assignments", "missing assignment count", "assignments missing", "missing count", "number missing", "total missing", "missing work"] },
 ];
 
 const isLevel = (v) => /^0?([6-9]|1[0-2])(th)?$/i.test(v);
@@ -80,8 +88,23 @@ export function guessMapping(headers, rows) {
     if (mapping[key] === -1 || (better() && rows.some((r) => cell(r, i)))) mapping[key] = i;
   });
   if (mapping.period >= 0 && !periodRows({ headers, rows, mapping }).length) mapping.period = -1;
-  matchDays(headers, rows, mapping);
+  if (mapping.assignment >= 0) matchWork(headers, rows, mapping);
+  else matchDays(headers, rows, mapping);
   return mapping;
+}
+
+// In a file with a row for each assignment, a score is for that assignment and a date is when it was due.
+// Only a grade that is plainly for the whole class stays one.
+const WORK = {
+  dueDate: ["due date", "date due", "assignment due date", "due", "due at", "end date", "assignment date", "date"],
+  workStatus: ["missing", "is missing", "flag", "flags", "assignment flag", "assignment status", "submission status", "status"],
+  workScore: ["score", "assignment score", "points earned", "points", "assignment grade", "grade", "mark", "percent", "letter grade"],
+};
+function matchWork(headers, rows, m) {
+  const names = headers.map(plain);
+  for (const [key, known] of Object.entries(WORK)) m[key] = names.indexOf(known.find((n) => names.includes(n) && rows.some((r) => cell(r, names.indexOf(n)))));
+  if (m.grade >= 0 && !/\b(class|course|current|overall|average|avg|semester|quarter|term)\b/.test(names[m.grade])) m.grade = -1;
+  Object.assign(m, { period: -1, absenceDate: -1, absenceCode: -1, classPeriod: -1 });
 }
 
 // Finds out whether a file has a row for each absence. A date beside grades or totals is something else.
@@ -422,7 +445,9 @@ export function mappingProblems(tables, settings, all = tables) {
     }
     if (t.wide && !t.wide.columns.length) {
       problems.push(`${t.name}: tick the columns that have the grades of a class.`);
-    } else if (!hasData(t) && !(["course", "gradeLevel"].some((key) => has(t, key)) && all.some(hasData))) {
+    } else if (!hasData(t) && tellsMissing(t) && !all.some(hasData)) {
+      problems.push(`${t.name}: this only has missing assignments. Open it together with a file of grades.`);
+    } else if (!hasData(t) && !tellsMissing(t) && !(["course", "gradeLevel"].some((key) => has(t, key)) && all.some(hasData))) {
       problems.push(`${t.name}: choose a class grade or an attendance column.`);
     }
     if (needsSchoolDays([t]) && t.mapping.attendanceRate < 0 && !(settings.schoolDays > 0)) {

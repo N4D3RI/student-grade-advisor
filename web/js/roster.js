@@ -7,6 +7,7 @@ import { FAILED, NOT_GRADED, NO_GRADE, largest, levelIn, plain } from "./cells.j
 import { EARLIER, failCodesIn, gradesInPast, hasData, meetsIn, useOfRow } from "./columns.js";
 import { FileProblem } from "./csv.js";
 import { countDays, isDaily, schoolDaysIn } from "./days.js";
+import { byClass, listsAssignments, missingIn, tellsMissing } from "./missing.js";
 import { usePast } from "./past.js";
 import { periodDays } from "./periods.js";
 import { guessSchoolDays, newToHighSchool, termLength, weekdaysAfter } from "./schoolyear.js";
@@ -72,6 +73,7 @@ export function buildRoster(tables, given) {
   for (const table of tables) {
     const { mapping: m, rows } = table;
     issues.push(...(table.notes ?? []));
+    if (!hasData(table) && tellsMissing(table)) continue;
     // In a file with a row for each grading period, what each row's grade is for.
     const meets = m.course >= 0 && !hasData(table) ? meetsIn(table, settings) : null;
     const useOf = meets ? (row) => (meets(row) ? "listed" : null) : isDaily(table) ? () => "none" : m.period >= 0 && table.periods ? useOfRow(table) : table.past?.ended ? () => "listed" : () => "now";
@@ -401,6 +403,22 @@ export function buildRoster(tables, given) {
     return { daysAbsent: Math.round(mean((a) => a.daysAbsent)), daysEnrolled: all.some((a) => a.daysEnrolled === null) ? null : Math.round(mean((a) => a.daysEnrolled)), attendanceRate: null };
   }
 
+  // A list says more than a number. Work that was due before this semester began no longer counts, give or
+  // take two weeks.
+  function useMissingWork(schoolDays) {
+    const files = tables.filter(tellsMissing);
+    const unknown = new Set();
+    for (const some of [files.filter(listsAssignments), files.filter((t) => !listsAssignments(t))]) {
+      const current = some.flatMap((t) => missingIn(t, settings)).filter(({ due }) => !due || !schoolDays || weekdaysAfter(due, settings.recordsDate) <= schoolDays + 10);
+      for (const [id, missing] of Map.groupBy(current, (w) => readId(w.id))) {
+        const s = students.get(id);
+        if (s) s.missingWork ??= byClass(missing);
+        else unknown.add(id);
+      }
+    }
+    if (unknown.size) issues.push(`${unknown.size} ${unknown.size === 1 ? "student" : "students"} with missing assignments ${unknown.size === 1 ? "is" : "are"} in none of the other files, so that work was left out.`);
+  }
+
   const list = [...students.values()];
   for (const s of list) {
     s.courses = s.courses.filter((c) => !dropped.has(JSON.stringify([s.studentId, c.name])));
@@ -418,6 +436,7 @@ export function buildRoster(tables, given) {
   // With nothing from this semester yet, it has only just begun, whatever the date suggests.
   const schoolDays = has.grades || has.attendance ? daysIntoTerm(list, settings, issues) : settings.schoolDays || 1;
   leaveOutUngraded(list, { ...settings, schoolDays }, tables.some((t) => t.periods), issues);
+  useMissingWork(schoolDays);
   const termDays = schoolDays && settings.termEnds ? schoolDays + weekdaysAfter(settings.recordsDate, settings.termEnds) : null;
   return { students: list, issues: [...new Set(issues)], has, settings: { ...settings, schoolDays, termDays, ...(gpaOutOf100 && { gpaOutOf100 }) } };
 }
@@ -486,4 +505,4 @@ export function absenceRate(student, schoolDaysElapsed) {
   return student.attendanceRate === null ? null : 1 - student.attendanceRate;
 }
 
-export const forScoring = ({ name, shownId, ...rest }) => rest;
+export const forScoring = ({ name, shownId, missingWork, ...rest }) => rest;
